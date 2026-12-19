@@ -182,7 +182,8 @@ def main() -> None:
     parser.add_argument(
         "--no-web",
         action="store_true",
-        help="do not start the web UI and do not open a browser",
+        help="do not start the Vite dev server and do not open a browser "
+             "(a built web-ui/dist is still served)",
     )
     args = parser.parse_args()
     try:

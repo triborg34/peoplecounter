@@ -151,6 +151,10 @@ python -m app --no-web --host 0.0.0.0 --port 8000
 `python -m app`, `python -m app.server` and `python -m app.server --host ...`
 are the same entry point; see `python -m app --help`.
 
+A step-by-step run guide (install, model weights, first login, cameras, zones,
+verification, troubleshooting, systemd/NSSM) is in
+[`docs/running.md`](docs/running.md).
+
 On the very first start a default administrator is created:
 
 | user | password |
