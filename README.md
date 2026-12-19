@@ -517,6 +517,9 @@ The suite covers:
 against the generated sample video; it is skipped until you create the sample
 data with `python -m app.tools.sample_data`.
 
+The change log of the API-first refactor (what was removed, what moved where,
+the migration notes) is in [`docs/refactor-2026-12.md`](docs/refactor-2026-12.md).
+
 ---
 
 ## Project layout
@@ -535,6 +538,7 @@ app/
 tests/
 web-ui/          React + Vite web UI (Persian RTL)
 tools/           api_smoke, compile_check
+docs/            refactor notes and change logs
 .env.example
 requirements.txt
 build_exe.spec   (PyInstaller)
