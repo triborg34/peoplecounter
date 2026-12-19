@@ -5,7 +5,7 @@ import hashlib
 import logging
 import secrets
 from datetime import datetime, timedelta, timezone
-from typing import Dict, List, Optional, Set
+from typing import Dict, Optional, Set
 
 import bcrypt
 import jwt
@@ -111,8 +111,3 @@ def generate_api_key() -> tuple:
 def hash_api_key(plain: str) -> str:
     return hashlib.sha256(plain.encode("utf-8")).hexdigest()
 
-
-def verify_api_key(plain: str, stored_hash: str) -> bool:
-    if not plain or not stored_hash:
-        return False
-    return secrets.compare_digest(hash_api_key(plain), stored_hash)

@@ -8,7 +8,6 @@ from __future__ import annotations
 import logging
 import queue
 import threading
-import time
 from typing import Callable, List, Optional
 
 from ..db.models import CountEvent, utcnow

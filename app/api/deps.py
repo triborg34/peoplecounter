@@ -8,7 +8,7 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
-from ..db.models import ApiKey, User
+from ..db.models import ApiKey, User, utcnow
 from ..engine.runtime import EngineRuntime
 from ..services import auth as auth_service
 
@@ -24,8 +24,7 @@ def get_runtime(request: Request) -> EngineRuntime:
 
 
 def get_db(request: Request) -> Session:
-    runtime = request.app.state.runtime
-    session = runtime.db.session()
+    session = request.app.state.runtime.db.session()
     try:
         yield session
     finally:
@@ -40,13 +39,18 @@ def client_ip(request: Request) -> str:
 
 
 def _user_from_api_key(session: Session, plain_key: str) -> Optional[User]:
-    key_hash = auth_service.hash_api_key(plain_key)
-    record = session.query(ApiKey).filter(ApiKey.key_hash == key_hash, ApiKey.is_active.is_(True)).first()
+    """Resolve an ``X-API-Key`` header to the user the key acts as.
+
+    A key is machine-to-machine: it acts as the first active administrator,
+    falling back to any active user when no administrator exists.
+    """
+    record = (
+        session.query(ApiKey)
+        .filter(ApiKey.key_hash == auth_service.hash_api_key(plain_key), ApiKey.is_active.is_(True))
+        .first()
+    )
     if record is None:
         return None
-    record.last_used_at = None
-    from ..db.models import utcnow
-
     record.last_used_at = utcnow()
     session.commit()
     admin = session.query(User).filter(User.role == "admin", User.is_active.is_(True)).first()
@@ -69,7 +73,7 @@ def get_current_user(
 
     if credentials is None or not credentials.credentials:
         # Allow a token via query string for media endpoints (e.g. <img src> MJPEG
-        # streams and WebSocket-style clients) that cannot set headers.
+        # streams) that cannot set headers.
         query_token = request.query_params.get("token")
         if query_token:
             credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=query_token)

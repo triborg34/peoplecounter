@@ -5,7 +5,7 @@ import datetime as dt
 import logging
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from ....services import auth as auth_service
@@ -38,7 +38,6 @@ def _filters(
 
 @router.get("/summary", response_model=ReportResponse)
 def summary(
-    request: Request,
     start: Optional[dt.datetime] = None,
     end: Optional[dt.datetime] = None,
     camera_id: Optional[List[int]] = Query(default=None),
@@ -50,22 +49,23 @@ def summary(
     _: object = Depends(require_permission(auth_service.PERM_REPORTS_VIEW)),
 ) -> ReportResponse:
     filters = _filters(start, end, camera_id, kind, target_id, direction)
+    data = report_service.summarise(session, filters, interval)
     return ReportResponse(
-        filters={"start": str(start), "end": str(end), "camera_ids": filters.camera_ids,
-                 "kind": filters.kind, "target_id": filters.target_id, "direction": filters.direction,
-                 "interval": interval},
-        totals=report_service.totals(session, filters),
-        timeseries=report_service.timeseries(session, filters, interval),
-        by_camera=report_service.summary_by_camera(session, filters),
-        by_target=report_service.summary_by_target(session, filters),
-        peak_hours=report_service.peak_hours(session, filters),
-        events=report_service.event_rows(session, filters)[:2000],
+        filters={
+            "start": start.isoformat() if start else None,
+            "end": end.isoformat() if end else None,
+            "camera_ids": filters.camera_ids,
+            "kind": filters.kind,
+            "target_id": filters.target_id,
+            "direction": filters.direction,
+            "interval": interval,
+        },
+        **data,
     )
 
 
 @router.get("/export")
 def export_report(
-    request: Request,
     format: str = "csv",
     start: Optional[dt.datetime] = None,
     end: Optional[dt.datetime] = None,
@@ -75,7 +75,7 @@ def export_report(
     direction: Optional[str] = None,
     session: Session = Depends(get_db),
     _: object = Depends(require_permission(auth_service.PERM_REPORTS_EXPORT)),
-):
+) -> Response:
     filters = _filters(start, end, camera_id, kind, target_id, direction)
     rows = report_service.event_rows(session, filters)
     totals = report_service.totals(session, filters)

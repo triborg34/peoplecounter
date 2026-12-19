@@ -2,9 +2,8 @@
 from __future__ import annotations
 
 import csv
-import datetime as dt
 import io
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Dict, Optional, Sequence
 
 EXPORT_FORMATS = ("csv", "excel", "pdf")
 

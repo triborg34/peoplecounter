@@ -15,17 +15,6 @@ class CameraStatus(str, Enum):
     STARTING = "starting"
 
 
-class Direction(str, Enum):
-    IN = "IN"
-    OUT = "OUT"
-
-
-class LineDirection(str, Enum):
-    A_TO_B = "A_TO_B"
-    B_TO_A = "B_TO_A"
-    BOTH = "BOTH"
-
-
 @dataclass
 class Detection:
     """A single person detection in pixel coordinates of the source frame."""
@@ -148,26 +137,3 @@ class FramePacket:
     status: str = CameraStatus.ONLINE.value
     width: int = 0
     height: int = 0
-
-
-@dataclass
-class CameraRuntimeInfo:
-    camera_id: int
-    name: str
-    status: str = CameraStatus.OFFLINE.value
-    fps: float = 0.0
-    last_frame_ts: float = 0.0
-    last_error: str = ""
-    reconnect_attempts: int = 0
-    detection_enabled: bool = True
-
-    def to_dict(self) -> Dict[str, Any]:
-        return {
-            "camera_id": self.camera_id,
-            "name": self.name,
-            "status": self.status,
-            "fps": round(self.fps, 2),
-            "last_error": self.last_error,
-            "reconnect_attempts": self.reconnect_attempts,
-            "detection_enabled": self.detection_enabled,
-        }

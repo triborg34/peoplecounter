@@ -73,7 +73,7 @@ def test_embedded_api_shutdown_with_open_websocket(db, monkeypatch):
         assert elapsed < 2.5, "shutdown waited on the WebSocket for %.1fs" % elapsed
         assert not (server._thread and server._thread.is_alive())
         assert _port_is_free(server.port), "the shutdown leaked the port"
-        assert engine._started, "stopping the embedded API also stopped the GUI runtime"
+        assert engine.started, "stopping the embedded API also stopped the engine runtime"
     finally:
         try:
             server.stop(timeout=2.0)

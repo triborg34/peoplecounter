@@ -1,12 +1,14 @@
-# PyInstaller build script for the People Counter desktop app.
+# PyInstaller build script for the People Counter API server.
 # Build with:  pyinstaller build_exe.spec
 # The result is a folder in dist/PeopleCounter (or a onefile exe with --onefile).
+# The desktop Qt shell was removed, so the executable is the headless server:
+# it serves the REST/WebSocket API and the built web UI.
 import os
 
 block_cipher = None
 
 datas = [
-    ("app/gui/resources", "app/gui/resources"),
+    ("web-ui/dist", "web-ui/dist"),
 ]
 
 hiddenimports = [
@@ -24,11 +26,11 @@ hiddenimports = [
     "sqlalchemy.dialects.postgresql",
     "openpyxl",
     "reportlab",
-    "pyqtgraph",
+    "psutil",
 ]
 
 a = Analysis(
-    ["app/main.py"],
+    ["app/__main__.py"],
     pathex=[os.path.abspath(".")],
     binaries=[],
     datas=datas,
@@ -36,7 +38,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["tkinter", "matplotlib", "PyQt5", "PySide2", "notebook"],
+    excludes=["tkinter", "matplotlib", "PyQt5", "PyQt6", "PySide2", "PySide6", "notebook"],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,
@@ -55,7 +57,7 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=True,
-    console=False,
+    console=True,
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,

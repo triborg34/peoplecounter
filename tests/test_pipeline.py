@@ -1,11 +1,9 @@
 """End to end test of the capture -> detection -> tracking -> counting pipeline."""
 from __future__ import annotations
 
-import time
-
 import numpy as np
 
-from app.db.models import Camera, CountEvent, CounterLine
+from app.db.models import Camera, CounterLine, CountEvent
 from app.engine.types import Detection, Track
 
 

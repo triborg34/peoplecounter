@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Optional
 
 from sqlalchemy import select
 
@@ -13,7 +14,7 @@ from .services.auth import hash_password
 log = logging.getLogger(__name__)
 
 
-def ensure_default_admin(db: Database, settings: Settings = None) -> User:
+def ensure_default_admin(db: Database, settings: Optional[Settings] = None) -> User:
     """Create the default admin on first run (forces a password change)."""
     settings = settings or get_settings()
     with db.session_scope() as session:

@@ -1,7 +1,8 @@
-"""The engine runtime: one shared instance used by the GUI and the API.
+"""The engine runtime: the one object the API (and any embedding) shares.
 
-The runtime owns the detector, the camera manager and the database writer.
-It is completely free of any GUI or HTTP dependency so it can run headless.
+The runtime owns the detector, the camera manager and the database writer. It
+has no HTTP dependency, so it runs headless and can be driven directly from
+tests or scripts (see ``tools/api_smoke.py``).
 """
 from __future__ import annotations
 
@@ -11,12 +12,14 @@ from typing import Callable, Dict, List, Optional
 
 from ..config import Settings, get_settings
 from ..crypto import SecretBox
+from ..db.models import Camera, CounterArea, CounterLine
+from ..db.models import CountEvent as CountEventRow
 from ..db.session import Database
+from ..services.cameras import camera_stream_url
 from .camera_manager import CameraManager
 from .camera_worker import CameraSource
 from .detector import Detector
 from .event_queue import EventWriter
-from .sources import build_rtsp_url, parse_source, strip_credentials
 from .types import AreaSpec, CountEvent, LineSpec
 
 log = logging.getLogger(__name__)
@@ -63,6 +66,11 @@ class EngineRuntime:
         self.event_writer.stop()
         log.info("Engine runtime stopped")
 
+    @property
+    def started(self) -> bool:
+        return self._started
+
+    # -- API WebSocket loops --------------------------------------------
     def api_ws_loop(self, event: object) -> None:
         """Register the stop event of a WebSocket loop (called by the API)."""
         self.api_ws_loops.append(event)
@@ -88,81 +96,55 @@ class EngineRuntime:
     # -- cameras --------------------------------------------------------
     def camera_url(self, camera) -> str:
         """Resolve the effective stream url of a camera row."""
-        if camera.source_type == "file":
-            return camera.file_path or ""
-        if camera.rtsp_url:
-            parsed = parse_source(camera.rtsp_url)
-            if parsed.username or camera.username:
-                password = self.secret_box.decrypt(camera.password_enc) or ""
-                return build_rtsp_url(
-                    parsed.host,
-                    parsed.port,
-                    parsed.username or camera.username,
-                    password,
-                    parsed.path,
-                    parsed.scheme,
-                )
-            return camera.rtsp_url
-        password = self.secret_box.decrypt(camera.password_enc) or ""
-        return build_rtsp_url(
-            camera.host or "",
-            camera.port,
-            camera.username,
-            password,
-            camera.rtsp_path or "",
-        )
+        return camera_stream_url(camera, self.secret_box)
 
     def load_cameras(self) -> None:
         """(Re)start every enabled camera and load its zones."""
-        from ..db.models import Camera, CounterArea, CounterLine
-
         with self.db.session_scope() as session:
-            cameras = session.query(Camera).all()
-            for camera in cameras:
+            for camera in session.query(Camera).all():
                 self._apply_camera(session, camera)
 
-    def _apply_camera(self, session, camera) -> None:
-        from ..db.models import CounterArea, CounterLine
-
+    def _zone_specs(self, session, camera_id: int):
         lines = [
             LineSpec(
                 id=line.id, name=line.name, x1=line.x1, y1=line.y1, x2=line.x2, y2=line.y2,
                 direction=line.direction, enabled=line.enabled, color=line.color,
-                camera_id=camera.id,
+                camera_id=camera_id,
             )
-            for line in session.query(CounterLine).filter(CounterLine.camera_id == camera.id).all()
+            for line in session.query(CounterLine).filter(CounterLine.camera_id == camera_id).all()
         ]
-        areas = []
-        for area in session.query(CounterArea).filter(CounterArea.camera_id == camera.id).all():
-            areas.append(
-                AreaSpec(
-                    id=area.id, name=area.name, points=area.points_list,
-                    enabled=area.enabled, color=area.color,
-                    camera_id=camera.id,
-                )
+        areas = [
+            AreaSpec(
+                id=area.id, name=area.name, points=area.points_list,
+                enabled=area.enabled, color=area.color, camera_id=camera_id,
             )
+            for area in session.query(CounterArea).filter(CounterArea.camera_id == camera_id).all()
+        ]
+        return lines, areas
+
+    def _apply_camera(self, session, camera: Camera) -> None:
+        lines, areas = self._zone_specs(session, camera.id)
         self.camera_manager.set_zones(camera.id, lines, areas)
 
         url = self.camera_url(camera)
         self.camera_manager.register_source(camera.id, camera.name, camera.source_type, url)
         if camera.enabled and url:
-            source = CameraSource(
-                camera_id=camera.id,
-                name=camera.name,
-                source_type=camera.source_type,
-                url=url,
-                fps_limit=camera.fps_limit or 10.0,
-                detection_enabled=camera.detection_enabled,
-                use_gpu=camera.use_gpu,
+            self.camera_manager.start_camera(
+                CameraSource(
+                    camera_id=camera.id,
+                    name=camera.name,
+                    source_type=camera.source_type,
+                    url=url,
+                    fps_limit=camera.fps_limit or 10.0,
+                    detection_enabled=camera.detection_enabled,
+                    use_gpu=camera.use_gpu,
+                )
             )
-            self.camera_manager.start_camera(source)
         else:
             self.camera_manager.stop_camera(camera.id)
 
     def sync_camera(self, camera_id: int) -> None:
-        """Apply DB changes of one camera to the running engine."""
-        from ..db.models import Camera
-
+        """Apply the stored state of one camera to the running engine."""
         with self.db.session_scope() as session:
             camera = session.get(Camera, camera_id)
             if camera is not None:
@@ -182,7 +164,7 @@ class EngineRuntime:
         for listener in list(self._listeners):
             try:
                 listener(event)
-            except BaseException:  # pragma: no cover
+            except BaseException:  # pragma: no cover - a listener must not break counting
                 log.exception("runtime count listener failed")
 
     def _on_persisted(self, events: List[CountEvent]) -> None:
@@ -197,41 +179,39 @@ class EngineRuntime:
                 log.exception("webhook dispatch failed")
 
     def counts_snapshot(self) -> Dict:
-        summary = self.camera_manager.counts()
-        per_camera = []
-        for camera_id in sorted(self.camera_manager.counter._totals.keys()):
-            per_camera.append({"camera_id": camera_id, **self.camera_manager.counter.camera_summary(camera_id)})
-        return {"global": summary, "per_camera": per_camera}
+        counter = self.camera_manager.counter
+        return {
+            "global": self.camera_manager.counts(),
+            "per_camera": [
+                {"camera_id": camera_id, **counter.camera_summary(camera_id)}
+                for camera_id in counter.camera_ids
+            ],
+        }
 
     def camera_counts(self, camera_id: int) -> Dict:
         counter = self.camera_manager.counter
-        lines = {}
-        areas = {}
+        lines: Dict[str, Dict] = {}
+        areas: Dict[str, Dict] = {}
         for (kind, target_id), totals in counter.counters(camera_id).items():
             entry = {**totals.to_dict(), "name": self._target_name(kind, target_id)}
-            if kind == "line":
-                lines[str(target_id)] = entry
-            else:
-                areas[str(target_id)] = entry
-        summary = counter.camera_summary(camera_id)
+            (lines if kind == "line" else areas)[str(target_id)] = entry
         return {
             "camera_id": camera_id,
-            "summary": summary,
+            "summary": counter.camera_summary(camera_id),
             "lines": lines,
             "areas": areas,
             "occupancy": {str(k): v for k, v in counter.occupancy(camera_id).items()},
         }
 
     def _target_name(self, kind: str, target_id: int) -> str:
-        for spec in (self.camera_manager.counter.lines if kind == "line" else self.camera_manager.counter.areas):
+        counter = self.camera_manager.counter
+        for spec in counter.lines if kind == "line" else counter.areas:
             if spec.id == target_id:
                 return spec.name
         return ""
 
     def reset_counters(self, camera_id: Optional[int] = None) -> None:
-        """Reset the live counters (and optionally the stored events)."""
-        from ..db.models import CountEvent as CountEventRow
-
+        """Reset the live counters and the stored events (optionally one camera)."""
         self.camera_manager.counter.reset(camera_id)
         with self.db.session_scope() as session:
             query = session.query(CountEventRow)

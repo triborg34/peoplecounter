@@ -87,17 +87,3 @@ class Database:
     def dispose(self) -> None:
         self.engine.dispose()
 
-
-_default_db: Optional[Database] = None
-
-
-def get_database() -> Database:
-    global _default_db
-    if _default_db is None:
-        _default_db = Database()
-    return _default_db
-
-
-def set_database(db: Optional[Database]) -> None:
-    global _default_db
-    _default_db = db

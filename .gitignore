@@ -6,6 +6,7 @@ build/
 dist/
 *.spec.bak
 .venv/
+.venv-*/
 venv/
 .env
 data/
@@ -20,5 +21,6 @@ models/
 node_modules/
 .idea/
 .vscode
-frontend
-frontend/*
+# local build / cache artefacts
+.ruff_cache/
+web-ui/dist/

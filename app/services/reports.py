@@ -1,17 +1,16 @@
 """Report queries and aggregation over the stored count events."""
 from __future__ import annotations
 
-import calendar
 import datetime as dt
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..db.models import Camera, CountEvent, CounterArea, CounterLine
+from ..db.models import Camera, CountEvent
 
-INTERVALS = ("minute", "hour", "day", "week", "month")
+MAX_EVENT_ROWS = 2000
 
 
 @dataclass
@@ -90,14 +89,104 @@ def bucket_label(bucket: dt.datetime, interval: str) -> str:
     return bucket.strftime("%Y-%m-%d %H:%M")
 
 
-def timeseries(session: Session, filters: ReportFilters, interval: str = "hour") -> List[Dict[str, Any]]:
+def _empty_counts() -> Dict[str, int]:
+    return {"in": 0, "out": 0, "total": 0}
+
+
+def _add(entry: Dict[str, Any], direction: str) -> None:
+    entry["out" if direction == "OUT" else "in"] += 1
+    entry["total"] += 1
+
+
+def _camera_names(session: Session) -> Dict[int, str]:
+    return {camera.id: camera.name for camera in session.execute(select(Camera)).scalars()}
+
+
+def _event_row(event: CountEvent, camera_names: Dict[int, str]) -> Dict[str, Any]:
+    return {
+        "timestamp": event.ts.isoformat(sep=" "),
+        "camera_id": event.camera_id,
+        "camera_name": camera_names.get(event.camera_id, ""),
+        "kind": event.kind,
+        "target_id": event.target_id,
+        "target_name": event.target_name,
+        "direction": event.direction,
+        "track_id": event.track_id,
+        "confidence": round(event.confidence, 3),
+    }
+
+
+def summarise(
+    session: Session,
+    filters: ReportFilters,
+    interval: str = "hour",
+    max_events: int = MAX_EVENT_ROWS,
+) -> Dict[str, Any]:
+    """Every aggregation of a report in a single pass over one query.
+
+    The individual helpers below exist for callers that only need one piece;
+    the report endpoint uses this so a dashboard refresh reads the events once
+    instead of once per section.
+    """
     events = fetch_events(session, filters)
-    buckets: Dict[dt.datetime, Dict[str, int]] = {}
+    camera_names = _camera_names(session)
+
+    totals = {"in": 0, "out": 0, "total": 0, "events": len(events)}
+    series: Dict[dt.datetime, Dict[str, int]] = {}
+    per_camera: Dict[int, Dict[str, Any]] = {}
+    per_target: Dict[Tuple[str, int], Dict[str, Any]] = {}
+    per_hour: Dict[int, int] = {}
+
     for event in events:
-        key = floor_bucket(event.ts, interval)
-        entry = buckets.setdefault(key, {"in": 0, "out": 0, "total": 0})
-        entry["out" if event.direction == "OUT" else "in"] += 1
-        entry["total"] += 1
+        _add(totals, event.direction)
+
+        bucket = series.setdefault(floor_bucket(event.ts, interval), _empty_counts())
+        _add(bucket, event.direction)
+
+        camera_entry = per_camera.setdefault(
+            event.camera_id,
+            {
+                "camera_id": event.camera_id,
+                "camera_name": camera_names.get(event.camera_id, ""),
+                **_empty_counts(),
+            },
+        )
+        _add(camera_entry, event.direction)
+
+        target_entry = per_target.setdefault(
+            (event.kind, event.target_id or 0),
+            {
+                "kind": event.kind,
+                "target_id": event.target_id,
+                "target_name": event.target_name,
+                **_empty_counts(),
+            },
+        )
+        _add(target_entry, event.direction)
+
+        per_hour[event.ts.hour] = per_hour.get(event.ts.hour, 0) + 1
+
+    return {
+        "totals": totals,
+        "timeseries": [
+            {"bucket": bucket_label(key, interval), "start": key.isoformat(), **series[key]}
+            for key in sorted(series)
+        ],
+        "by_camera": sorted(per_camera.values(), key=lambda item: item["camera_id"]),
+        "by_target": sorted(per_target.values(), key=lambda item: (item["kind"], item["target_id"] or 0)),
+        "peak_hours": [
+            {"hour": hour, "label": "{:02d}:00".format(hour), "count": count}
+            for hour, count in sorted(per_hour.items(), key=lambda item: (-item[1], item[0]))
+        ],
+        "events": [_event_row(event, camera_names) for event in events[:max_events]],
+    }
+
+
+# -- single-purpose helpers (used by exports and scripts) ---------------
+def timeseries(session: Session, filters: ReportFilters, interval: str = "hour") -> List[Dict[str, Any]]:
+    buckets: Dict[dt.datetime, Dict[str, int]] = {}
+    for event in fetch_events(session, filters):
+        _add(buckets.setdefault(floor_bucket(event.ts, interval), _empty_counts()), event.direction)
     return [
         {"bucket": bucket_label(key, interval), "start": key.isoformat(), **buckets[key]}
         for key in sorted(buckets)
@@ -105,40 +194,45 @@ def timeseries(session: Session, filters: ReportFilters, interval: str = "hour")
 
 
 def summary_by_camera(session: Session, filters: ReportFilters) -> List[Dict[str, Any]]:
-    events = fetch_events(session, filters)
-    names = {camera.id: camera.name for camera in session.execute(select(Camera)).scalars()}
+    names = _camera_names(session)
     result: Dict[int, Dict[str, Any]] = {}
-    for event in events:
-        entry = result.setdefault(
-            event.camera_id,
-            {"camera_id": event.camera_id, "camera_name": names.get(event.camera_id, ""),
-             "in": 0, "out": 0, "total": 0},
+    for event in fetch_events(session, filters):
+        _add(
+            result.setdefault(
+                event.camera_id,
+                {
+                    "camera_id": event.camera_id,
+                    "camera_name": names.get(event.camera_id, ""),
+                    **_empty_counts(),
+                },
+            ),
+            event.direction,
         )
-        entry["out" if event.direction == "OUT" else "in"] += 1
-        entry["total"] += 1
     return sorted(result.values(), key=lambda item: item["camera_id"])
 
 
 def summary_by_target(session: Session, filters: ReportFilters) -> List[Dict[str, Any]]:
-    events = fetch_events(session, filters)
     result: Dict[Tuple[str, int], Dict[str, Any]] = {}
-    for event in events:
-        key = (event.kind, event.target_id or 0)
-        entry = result.setdefault(
-            key,
-            {"kind": event.kind, "target_id": event.target_id, "target_name": event.target_name,
-             "in": 0, "out": 0, "total": 0},
+    for event in fetch_events(session, filters):
+        _add(
+            result.setdefault(
+                (event.kind, event.target_id or 0),
+                {
+                    "kind": event.kind,
+                    "target_id": event.target_id,
+                    "target_name": event.target_name,
+                    **_empty_counts(),
+                },
+            ),
+            event.direction,
         )
-        entry["out" if event.direction == "OUT" else "in"] += 1
-        entry["total"] += 1
     return sorted(result.values(), key=lambda item: (item["kind"], item["target_id"] or 0))
 
 
 def peak_hours(session: Session, filters: ReportFilters) -> List[Dict[str, Any]]:
     """Busiest hour of the day, based on the number of counted events."""
-    events = fetch_events(session, filters)
     counter: Dict[int, int] = {}
-    for event in events:
+    for event in fetch_events(session, filters):
         counter[event.ts.hour] = counter.get(event.ts.hour, 0) + 1
     return [
         {"hour": hour, "label": "{:02d}:00".format(hour), "count": count}
@@ -153,27 +247,6 @@ def totals(session: Session, filters: ReportFilters) -> Dict[str, int]:
     return {"in": in_count, "out": out_count, "total": in_count + out_count, "events": len(events)}
 
 
-def daily_totals(session: Session, filters: ReportFilters) -> List[Dict[str, Any]]:
-    series = timeseries(session, filters, "day")
-    return series
-
-
 def event_rows(session: Session, filters: ReportFilters) -> List[Dict[str, Any]]:
-    events = fetch_events(session, filters)
-    cameras = {camera.id: camera.name for camera in session.execute(select(Camera)).scalars()}
-    rows = []
-    for event in events:
-        rows.append(
-            {
-                "timestamp": event.ts.isoformat(sep=" "),
-                "camera_id": event.camera_id,
-                "camera_name": cameras.get(event.camera_id, ""),
-                "kind": event.kind,
-                "target_id": event.target_id,
-                "target_name": event.target_name,
-                "direction": event.direction,
-                "track_id": event.track_id,
-                "confidence": round(event.confidence, 3),
-            }
-        )
-    return rows
+    camera_names = _camera_names(session)
+    return [_event_row(event, camera_names) for event in fetch_events(session, filters)]

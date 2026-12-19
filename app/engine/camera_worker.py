@@ -218,7 +218,9 @@ class CameraWorker:
             self._set_status(CameraStatus.OFFLINE.value, "cannot open " + self._describe())
             return False
         try:
-            capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            # Only the newest frame matters: a deep driver buffer would hand us
+            # stale frames and make the counting lag behind reality.
+            capture.set(cv2.CAP_PROP_BUFFERSIZE, max(1, int(self.settings.capture_buffer_size)))
         except Exception:
             pass
         self._capture = capture
@@ -262,6 +264,7 @@ class CameraWorker:
             self.source.url,
             name="decode-" + str(self.source.camera_id),
             open_timeout_ms=timeout_ms,
+            buffer_size=max(1, int(self.settings.capture_buffer_size)),
             on_status=self._on_reader_status,
         )
         self._reader = reader

@@ -1,21 +1,21 @@
 r"""Application settings, loaded from environment / .env file.
 
-Every value can be overridden with a \PCC_ prefixed environment variable, e.g.
-PCC_DATABASE_URL=postgresql+psycopg://user:pass@host/db
+Every value can be overridden with a ``PCC_`` prefixed environment variable, e.g.
+``PCC_DATABASE_URL=postgresql+psycopg://user:pass@host/db``
 """
 from __future__ import annotations
 
 import json
-import os
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, List, Optional
+from typing import Any, List
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -50,7 +50,6 @@ class Settings(BaseSettings):
     force_password_change: bool = True
 
     # --- api -----------------------------------------------------------
-    api_enabled: bool = False
     api_host: str = "127.0.0.1"
     api_port: int = 8000
     # auto: serve web-ui/dist when built, else spawn the Vite dev server
@@ -84,8 +83,6 @@ class Settings(BaseSettings):
 
     # --- reports -------------------------------------------------------
     report_output_dir: str = str(BASE_DIR / "reports")
-    scheduled_reports: bool = False
-    scheduled_report_interval_h: int = 24
 
     @field_validator("cors_origins", "webhook_urls", mode="before")
     @classmethod

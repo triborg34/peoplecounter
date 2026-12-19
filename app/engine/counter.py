@@ -16,15 +16,24 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from . import directions
+from .directions import CROSS_A_TO_B, CROSS_B_TO_A
 from .types import AreaSpec, CountEvent, LineSpec, TrackedPoint
 
 log = logging.getLogger(__name__)
 
 Point = Tuple[float, float]
 
-# Movement classification for a line crossing.
-CROSS_A_TO_B = "A_TO_B"
-CROSS_B_TO_A = "B_TO_A"
+__all__ = [
+    "CROSS_A_TO_B",
+    "CROSS_B_TO_A",
+    "CountingEngine",
+    "CounterTotals",
+    "cross_classify",
+    "line_crossing",
+    "point_in_polygon",
+    "segments_intersect",
+]
 
 # Anti-jitter thresholds
 DEFAULT_COOLDOWN_S = 1.5
@@ -230,6 +239,11 @@ class CountingEngine:
         self._totals.pop(camera_id, None)
         self._occupancy.pop(camera_id, None)
 
+    @property
+    def camera_ids(self) -> List[int]:
+        """Cameras that have counted at least once (sorted)."""
+        return sorted(self._totals)
+
     def counters(self, camera_id: int) -> Dict[Tuple[str, int], CounterTotals]:
         return self._totals.setdefault(camera_id, {})
 
@@ -337,25 +351,14 @@ class CountingEngine:
                             counted = True
                             reason = "counted"
 
-                        print(
-                            "[LINE-CROSSING] camera={camera} line={line_id}:{name!r} "
-                            "track={track} prev=({px:.3f},{py:.3f}) "
-                            "current=({cx:.3f},{cy:.3f}) body_contact={body_contact} "
-                            "movement={movement} direction={direction} "
-                            "counted={counted} reason={reason}".format(
-                                camera=camera_id,
-                                line_id=line.id,
-                                name=line.name,
-                                track=point.track_id,
-                                px=prev[0], py=prev[1],
-                                cx=current[0], cy=current[1],
-                                body_contact=body_contact,
-                                movement=movement or "NO_DIRECTIONAL_MOVEMENT",
-                                direction=direction or "IGNORED",
-                                counted=counted,
-                                reason=reason,
-                            ),
-                            flush=True,
+                        log.debug(
+                            "line crossing camera=%s line=%s:%r track=%s "
+                            "prev=(%.3f,%.3f) current=(%.3f,%.3f) body_contact=%s "
+                            "movement=%s direction=%s counted=%s reason=%s",
+                            camera_id, line.id, line.name, point.track_id,
+                            prev[0], prev[1], current[0], current[1],
+                            body_contact, movement or "NO_DIRECTIONAL_MOVEMENT",
+                            direction or "IGNORED", counted, reason,
                         )
                         if not counted:
                             continue
@@ -437,58 +440,11 @@ class CountingEngine:
     def _line_direction(configured: str, movement: str) -> Optional[str]:
         """Map a geometric crossing onto IN / OUT / ignored.
 
-        ``movement`` is A_TO_B or B_TO_A (how the track actually travelled).
-        ``configured`` is the user's choice, of the form ``<direction>_<IN|OUT>``
-        or ``IGNORE``. Each geometric direction independently counts as IN, as
-        OUT, or not at all:
-
-        * ``A_TO_B_IN``  / ``A_TO_B_OUT``  / ``A_TO_B_IGNORE``
-        * ``B_TO_A_IN``  / ``B_TO_A_OUT``  / ``B_TO_A_IGNORE``
-
-        A combined form ``BOTH_IN`` / ``BOTH_OUT`` counts both directions and
-        only decides which of the two is IN. The legacy values keep their
-        original meaning so existing rows do not change behaviour:
-        ``A_TO_B`` (A->B is IN, B->A ignored), ``B_TO_A``, and ``BOTH``
-        (A->B is IN, B->A is OUT).
+        ``movement`` is A_TO_B or B_TO_A (how the track actually travelled) and
+        ``configured`` is the stored direction. See
+        :mod:`app.engine.directions` for the accepted forms.
         """
-        configured = (configured or "BOTH").strip().upper()
-
-        # Explicit two-slot form: "<A->B><B->A>" with I=IN, O=OUT, X=ignore.
-        # This is the form the zone editor writes, and it is the only one that
-        # can express every combination independently.
-        slots = {"I": "IN", "O": "OUT", "X": None}
-        if len(configured) == 2 and all(ch in slots for ch in configured):
-            meaning = slots[configured[0] if movement == CROSS_A_TO_B else configured[1]]
-            return meaning
-
-        # Legacy values.
-        if configured == "A_TO_B":
-            return "IN" if movement == CROSS_A_TO_B else None
-        if configured == "B_TO_A":
-            return "IN" if movement == CROSS_B_TO_A else None
-        if configured == "BOTH":
-            return "IN" if movement == CROSS_A_TO_B else "OUT"
-
-        # Combined two-way forms: which of the two directions is IN.
-        if configured == "BOTH_IN":
-            return "IN" if movement == CROSS_A_TO_B else "OUT"
-        if configured == "BOTH_OUT":
-            return "OUT" if movement == CROSS_A_TO_B else "IN"
-
-        # Per-direction choice: A_TO_B_<X> / B_TO_A_<X> where X is IN/OUT/IGNORE.
-        prefix = "A_TO_B_" if movement == CROSS_A_TO_B else "B_TO_A_"
-        if configured.startswith(prefix):
-            meaning = configured[len(prefix):]
-            if meaning == "IN":
-                return "IN"
-            if meaning == "OUT":
-                return "OUT"
-            if meaning == "IGNORE":
-                return None
-
-        # Unknown value: count both ways rather than silently dropping events.
-        log.warning("Unknown line direction %r, treating as BOTH", configured)
-        return "IN" if movement == CROSS_A_TO_B else "OUT"
+        return directions.meaning_for(configured, movement)
 
     def _debounce_line(self, state: _TrackState, line_id: int, point: Point, now: float) -> bool:
         previous = state.line_crossings.get(line_id)
@@ -670,4 +626,3 @@ def classify_sides(side_prev: int, side_curr: int) -> Optional[str]:
     if side_prev == side_curr:
         return None
     return CROSS_A_TO_B if side_prev < 0 else CROSS_B_TO_A
-    return None

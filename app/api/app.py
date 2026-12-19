@@ -10,9 +10,11 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from .. import __version__
 from ..bootstrap import ensure_default_admin
 from ..config import Settings, get_settings
 from ..engine.runtime import EngineRuntime
+from ..services.system import hardware_snapshot
 from .v1.routers import auth, cameras, counts, reports, users, ws, zones
 from .ws_manager import get_broadcaster
 
@@ -25,9 +27,9 @@ def create_app(runtime: Optional[EngineRuntime] = None, settings: Optional[Setti
     """Build the FastAPI application.
 
     ``manage_runtime`` controls whether the app owns the runtime lifecycle.
-    The standalone server starts and stops the engine itself, the embedded
-    server does not: the desktop app owns the runtime, so stopping the API
-    must not tear down the camera manager the GUI is still using.
+    The standalone server starts and stops the engine itself; an embedding (or
+    the test-suite) passes ``False`` because it owns the runtime, so stopping
+    the API must not tear down the pipeline the caller is still using.
     """
     settings = settings or get_settings()
 
@@ -51,9 +53,9 @@ def create_app(runtime: Optional[EngineRuntime] = None, settings: Optional[Setti
                 engine_runtime.stop()
 
     app = FastAPI(
-        title=settings.app_name + " API",
+        title=f"{settings.app_name} API",
         description="People counting system - REST and WebSocket API",
-        version="1.0.0",
+        version=__version__,
         lifespan=lifespan,
         docs_url="/docs",
         redoc_url="/redoc",
@@ -68,55 +70,23 @@ def create_app(runtime: Optional[EngineRuntime] = None, settings: Optional[Setti
         allow_headers=["*"],
     )
 
-    app.include_router(auth.router, prefix=API_PREFIX)
-    app.include_router(users.router, prefix=API_PREFIX)
-    app.include_router(cameras.router, prefix=API_PREFIX)
-    app.include_router(zones.router, prefix=API_PREFIX)
-    app.include_router(counts.router, prefix=API_PREFIX)
-    app.include_router(reports.router, prefix=API_PREFIX)
-    app.include_router(ws.router, prefix=API_PREFIX)
+    for router in (auth.router, users.router, cameras.router, zones.router,
+                   counts.router, reports.router, ws.router):
+        app.include_router(router, prefix=API_PREFIX)
 
     @app.get("/health", tags=["system"])
     def health(request: Request) -> dict:
         engine_runtime = getattr(request.app.state, "runtime", None)
         return {
             "status": "ok",
-            "version": "1.0.0",
-            "engine_running": bool(engine_runtime and engine_runtime._started),
+            "version": __version__,
+            "engine_running": bool(engine_runtime and engine_runtime.started),
             "detector_available": bool(engine_runtime and engine_runtime.detector.available),
         }
 
     @app.get(f"{API_PREFIX}/system/hardware", tags=["system"])
     def system_hardware() -> dict:
-        import os
-        import psutil
-
-        try:
-            cpu = psutil.cpu_percent(interval=None)
-        except Exception:
-            cpu = 0.0
-
-        try:
-            mem = psutil.virtual_memory()
-            ram_percent = float(mem.percent)
-            ram_used = round(mem.used / (1024**3), 1)
-            ram_total = round(mem.total / (1024**3), 1)
-        except Exception:
-            ram_percent, ram_used, ram_total = 0.0, 0.0, 0.0
-
-        try:
-            disk = psutil.disk_usage(os.path.abspath("."))
-            disk_percent = float(disk.percent)
-            disk_used = round(disk.used / (1024**3), 1)
-            disk_total = round(disk.total / (1024**3), 1)
-        except Exception:
-            disk_percent, disk_used, disk_total = 0.0, 0.0, 0.0
-
-        return {
-            "cpu": {"percent": cpu},
-            "ram": {"percent": ram_percent, "used_gb": ram_used, "total_gb": ram_total},
-            "disk": {"percent": disk_percent, "used_gb": disk_used, "total_gb": disk_total},
-        }
+        return hardware_snapshot()
 
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception):  # pragma: no cover

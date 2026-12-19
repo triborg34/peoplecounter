@@ -28,7 +28,7 @@ import logging
 import os
 import threading
 import time
-from typing import Optional, Tuple
+from typing import Callable, Optional, Tuple
 
 import numpy as np
 
@@ -76,12 +76,14 @@ class FreshestFrame:
         name: str = "FreshestFrame",
         open_timeout_ms: Optional[int] = None,
         use_tcp: bool = True,
-        on_status: Optional[callable] = None,
+        buffer_size: int = 1,
+        on_status: Optional[Callable[[str], None]] = None,
     ):
         self.url = url
         self.on_status = on_status
         self._open_timeout_ms = open_timeout_ms
         self._use_tcp = use_tcp
+        self._buffer_size = max(1, int(buffer_size))
 
         # Lets read() block until a new frame exists, allows graceful stop.
         self.cond = threading.Condition()
@@ -130,7 +132,7 @@ class FreshestFrame:
 
         try:
             # Only the newest frame matters; a large buffer would defeat that.
-            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, self._buffer_size)
         except Exception:
             pass
         self._cap = cap

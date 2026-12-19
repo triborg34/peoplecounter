@@ -9,13 +9,13 @@ from typing import Callable, Dict, List, Optional, Tuple
 import numpy as np
 
 from ..config import Settings, get_settings
-from .shutdown import parallel_stop
 from ..db.session import Database
-from .camera_worker import CameraSource, FrameBus, CameraWorker
+from .annotator import draw_frame
+from .camera_worker import CameraSource, CameraWorker, FrameBus
 from .counter import CountingEngine
 from .detector import Detector
 from .event_queue import EventWriter
-from .annotator import draw_frame
+from .shutdown import parallel_stop
 from .tracker import TrackerFactory
 from .types import AreaSpec, CountEvent, FramePacket, LineSpec, TrackedPoint
 
@@ -38,7 +38,11 @@ class CameraManager:
         self.settings = settings or get_settings()
         self.detector = detector or Detector(self.settings)
         self.bus = bus or FrameBus()
-        self.counter = CountingEngine(point_mode=self.settings.track_point)
+        self.counter = CountingEngine(
+            point_mode=self.settings.track_point,
+            cooldown_s=self.settings.counting_cooldown_s,
+            min_displacement=self.settings.counting_min_displacement,
+        )
         self.trackers: Dict[int, object] = {}
         self.workers: Dict[int, CameraWorker] = {}
         self.latest: Dict[int, FramePacket] = {}
@@ -189,12 +193,13 @@ class CameraManager:
                 )
             )
 
+        with self._lock:
+            source = self._sources.get(camera_id)
+        camera_name = source[0] if source else ""
+
         events = self.counter.update(camera_id, points, now=ts)
         for event in events:
-            with self._lock:
-                info = self._sources.get(camera_id)
-            if info:
-                event.camera_name = info[0]
+            event.camera_name = camera_name
             self.event_writer.submit(event)
             self._notify(event)
 
@@ -206,8 +211,8 @@ class CameraManager:
             lines=self.counter.lines,
             areas=self.counter.areas,
             counters=counters,
+            camera_name=camera_name,
             status=status,
-            show_overlay=True,
         )
 
         with self._lock:

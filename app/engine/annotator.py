@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import colorsys
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, Optional, Sequence, Tuple
 
 import numpy as np
 
+from . import directions
 from .types import AreaSpec, LineSpec, Track
 
 
@@ -150,24 +151,5 @@ def _direction_arrow(p1: Tuple[int, int], p2: Tuple[int, int], sign: int,
 
 def _parse_line_slots(direction: str) -> Tuple[Optional[str], Optional[str]]:
     """Return (a_to_b_meaning, b_to_a_meaning) as 'IN', 'OUT', or None."""
-    direction = (direction or "BOTH").strip().upper()
-    legacy = {
-        "A_TO_B": ("IN", None),
-        "B_TO_A": (None, "IN"),
-        "BOTH": ("IN", "OUT"),
-        "BOTH_IN": ("IN", "OUT"),
-        "BOTH_OUT": ("OUT", "IN"),
-        "A_TO_B_IN": ("IN", "OUT"),
-        "A_TO_B_OUT": ("OUT", "OUT"),
-        "A_TO_B_IGNORE": (None, "OUT"),
-        "B_TO_A_IN": ("IN", "IN"),
-        "B_TO_A_OUT": ("IN", "OUT"),
-        "B_TO_A_IGNORE": ("IN", None),
-    }
-    if direction in legacy:
-        return legacy[direction]
-    if len(direction) == 2:
-        m = {"I": "IN", "O": "OUT", "X": None}
-        return (m.get(direction[0]), m.get(direction[1]))
-    return ("IN", "OUT")
+    return directions.slots(direction)
 

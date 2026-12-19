@@ -2,8 +2,8 @@
 
 Camera captures can hang inside ``cv2.VideoCapture.read()`` / ``release()``
 when an RTSP peer is gone.  Stopping the workers one after another would add
-up to ``n * timeout`` on the GUI thread, so they are stopped concurrently and
-the whole phase is bounded by one total budget.
+up to ``n * timeout`` on the calling thread, so they are stopped concurrently
+and the whole phase is bounded by one total budget.
 """
 from __future__ import annotations
 

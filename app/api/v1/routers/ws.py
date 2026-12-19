@@ -1,18 +1,10 @@
-"""WebSocket endpoints for live counts and detections."""
+"""WebSocket endpoints for live counts and camera detections."""
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import threading
-import time
 from typing import Optional
-
-
-async def a_wait_event(event: threading.Event) -> None:
-    """Await a threading.Event from the asyncio loop."""
-    while not event.is_set():
-        await asyncio.sleep(0.1)
 
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 
@@ -23,8 +15,18 @@ from ...ws_manager import get_broadcaster
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["websocket"])
 
+#: How often a waiting loop re-checks its stop event (seconds).
+STOP_POLL_S = 0.1
+
+
+async def _wait_stop(event: threading.Event) -> None:
+    """Await a ``threading.Event`` from the asyncio loop."""
+    while not event.is_set():
+        await asyncio.sleep(STOP_POLL_S)
+
 
 def _authenticate(websocket: WebSocket, token: Optional[str]) -> Optional[User]:
+    """Resolve the user of a WebSocket from a query token or bearer header."""
     runtime = websocket.app.state.runtime
     if token:
         try:
@@ -48,36 +50,30 @@ def _authenticate(websocket: WebSocket, token: Optional[str]) -> Optional[User]:
 
 @router.websocket("/ws/counts")
 async def ws_counts(websocket: WebSocket, token: Optional[str] = Query(default=None)) -> None:
-    user = _authenticate(websocket, token)
-    if user is None:
+    if _authenticate(websocket, token) is None:
         await websocket.close(code=4401)
         return
     await websocket.accept()
+    runtime = websocket.app.state.runtime
     broadcaster = get_broadcaster()
     queue = await broadcaster.subscribe("counts")
-    runtime = websocket.app.state.runtime
     stop_event = threading.Event()
     runtime.api_ws_loop(stop_event)
     try:
         await websocket.send_json({"type": "snapshot", "data": runtime.counts_snapshot()})
         while not stop_event.is_set():
             payload_task = asyncio.create_task(queue.get())
-            stop_task = asyncio.create_task(a_wait_event(stop_event))
-            done, _ = await asyncio.wait(
-                {payload_task, stop_task}, return_when=asyncio.FIRST_COMPLETED
-            )
+            stop_task = asyncio.create_task(_wait_stop(stop_event))
+            done, _ = await asyncio.wait({payload_task, stop_task}, return_when=asyncio.FIRST_COMPLETED)
             if stop_task in done:
                 payload_task.cancel()
                 break
-            refresh = stop_event.is_set()
             await websocket.send_json({"type": "count", "data": payload_task.result()})
-            if refresh:
-                break
     except WebSocketDisconnect:
         pass
     except asyncio.CancelledError:
         pass
-    except Exception as exc:  # pragma: no cover
+    except Exception as exc:  # pragma: no cover - client went away mid-send
         log.debug("ws counts closed: %s", exc)
     finally:
         runtime.release_api_ws_loop(stop_event)
@@ -91,8 +87,7 @@ async def ws_detections(
     token: Optional[str] = Query(default=None),
     fps: float = 5.0,
 ) -> None:
-    user = _authenticate(websocket, token)
-    if user is None:
+    if _authenticate(websocket, token) is None:
         await websocket.close(code=4401)
         return
     await websocket.accept()
@@ -131,7 +126,7 @@ async def ws_detections(
         pass
     except asyncio.CancelledError:
         pass
-    except Exception as exc:  # pragma: no cover
+    except Exception as exc:  # pragma: no cover - client went away mid-send
         log.debug("ws detections closed: %s", exc)
     finally:
         runtime.release_api_ws_loop(stop_event)

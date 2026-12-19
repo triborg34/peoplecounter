@@ -1,7 +1,6 @@
 """Counting lines and areas (per camera)."""
 from __future__ import annotations
 
-import json
 import logging
 from typing import List
 
@@ -12,6 +11,7 @@ from sqlalchemy.orm import Session
 from ....db.models import Camera, CounterArea, CounterLine
 from ....services import audit
 from ....services import auth as auth_service
+from ....services.cameras import points_json
 from ...deps import client_ip, get_db, require_permission
 from ..schemas import AreaCreate, AreaOut, AreaUpdate, LineCreate, LineOut, LineUpdate
 
@@ -164,7 +164,7 @@ def create_area(
         camera_id=camera_id,
         name=payload.name,
         color=payload.color,
-        points=json.dumps([[float(x), float(y)] for x, y in payload.points]),
+        points=points_json(payload.points),
         enabled=payload.enabled,
     )
     session.add(area)
@@ -199,7 +199,7 @@ def update_area(
         raise HTTPException(status_code=404, detail="Area not found")
     data = payload.model_dump(exclude_unset=True)
     if data.get("points"):
-        area.points = json.dumps([[float(x), float(y)] for x, y in data["points"]])
+        area.points = points_json(data["points"])
     if data.get("name") is not None:
         area.name = data["name"]
     if data.get("color") is not None:

@@ -112,7 +112,7 @@ class CounterLine(Base):
     direction: Mapped[str] = mapped_column(String(16), default="BOTH", nullable=False)
     # Two slots, "<A->B><B->A>", each I (IN) / O (OUT) / X (ignored), for example
     # "IO" = A->B is IN and B->A is OUT. Legacy A_TO_B / B_TO_A / BOTH rows are
-    # still interpreted by CountingEngine._line_direction.
+    # still expanded by app.engine.directions.
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)

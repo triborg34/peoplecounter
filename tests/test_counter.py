@@ -1,10 +1,6 @@
 """Unit tests for the counting logic."""
 from __future__ import annotations
 
-import math
-
-import pytest
-
 from app.engine.counter import (
     CROSS_A_TO_B,
     CROSS_B_TO_A,
