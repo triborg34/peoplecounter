@@ -198,8 +198,9 @@ def test_prepare_environment_points_data_next_to_the_executable(tmp_path, monkey
 
 def test_ui_built_uses_the_bundle_when_frozen(tmp_path, monkeypatch):
     bundle = tmp_path / "bundle"
-    (bundle / "web-ui" / "dist").mkdir(parents=True)
+    (bundle / "web-ui" / "dist" / "assets").mkdir(parents=True)
     (bundle / "web-ui" / "dist" / "index.html").write_text("<html></html>")
+    (bundle / "web-ui" / "dist" / "assets" / "index-abc.js").write_text("//")
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "_MEIPASS", str(bundle), raising=False)
     assert core.ui_built(tmp_path) is True
@@ -384,3 +385,25 @@ def test_launcher_settings_keep_auto_start(tmp_path):
     assert loaded["auto_start"] is True
     assert loaded["server_exe"] == "C:/app/PeopleCounter.exe"
     assert loaded["port"] == 8081
+
+
+def test_ui_built_requires_the_hashed_bundles(tmp_path, monkeypatch):
+    dist = tmp_path / "web-ui" / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text('<script src="/assets/index-abc.js"></script>')
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    # index.html alone is not a usable build
+    assert core.ui_built(tmp_path) is False
+    (dist / "assets" / "index-abc.js").write_text("//")
+    assert core.ui_built(tmp_path) is True
+
+
+def test_audit_reports_missing_ui_bundles(tmp_path):
+    from tools.check_offline import missing_ui_assets
+
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text('<script src="/assets/index-abc.js"></script>')
+    assert missing_ui_assets(dist) == ["/assets/index-abc.js"]
+    (dist / "assets" / "index-abc.js").write_text("//")
+    assert missing_ui_assets(dist) == []

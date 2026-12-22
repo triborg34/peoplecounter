@@ -565,7 +565,7 @@ Or by hand:
 
 ```bash
 pip install pyinstaller
-npm --prefix web-ui ci && npm --prefix web-ui run build   # the UI is committed, run this after editing it
+npm --prefix web-ui ci && npm --prefix web-ui run build   # creates web-ui/dist/assets (hashed bundles)
 pyinstaller build_exe.spec            # the server  -> dist/PeopleCounter/
 pyinstaller launcher_exe.spec         # the launcher -> dist/PeopleCounterLauncher.exe
 ```

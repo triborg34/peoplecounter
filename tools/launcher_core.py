@@ -207,11 +207,22 @@ def build_server_command(server_exe: Path, host: str, port: int) -> List[str]:
     return [str(server_exe), "--host", host, "--port", str(port), "--no-web"]
 
 
+def ui_dir(base: Path = BASE_DIR) -> Path:
+    root = bundle_root(base) if is_frozen() else base
+    return root / "web-ui" / "dist"
+
+
 def ui_built(base: Path = BASE_DIR) -> bool:
-    """True when a web UI build can be served (bundled build included)."""
-    if is_frozen():
-        return bool((bundle_root(base) / "web-ui" / "dist" / "index.html").is_file())
-    return (base / "web-ui" / "dist" / "index.html").is_file()
+    """True when a complete web UI build can be served (bundled build included).
+
+    ``index.html`` alone is not enough: the hashed bundles live in ``assets/``
+    and are produced by ``npm run build``.
+    """
+    dist = ui_dir(base)
+    if not (dist / "index.html").is_file():
+        return False
+    assets = dist / "assets"
+    return assets.is_dir() and any(assets.iterdir())
 
 
 def build_command(python: Path, host: str, port: int, backend: str) -> List[str]:

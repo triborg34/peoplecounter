@@ -19,7 +19,7 @@
 | بسته‌های آفلاین | `offline\wheelhouse\*.whl` | نصب بدون اینترنت |
 | وزن مدل | `data\models\yolov8n.pt` | تشخیص (برنامه دانلود نمی‌کند) |
 | مدل‌های بهینه | `data\models\yolov8n_openvino_model\` و/یا `yolov8n.onnx` | موتورهای آفلاین |
-| بیلد رابط وب | `web-ui\dist\` | بدون نیاز به Node.js |
+| بیلد رابط وب | `web-ui\dist\` (شامل `assets\`) | بدون نیاز به Node.js |
 | داده‌ها (اختیاری) | `data\people_counter.db`، `logs\` | تاریخچه و تنظیمات |
 
 `web-ui\dist` در مخزن گیت نگه داشته می‌شود، پس اگر پروژه را از گیت می‌آورید،

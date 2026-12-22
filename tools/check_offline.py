@@ -158,11 +158,38 @@ def check_web_ui(report: Report) -> None:
         )
         return
     report.add(OK, "web ui build", f"{index} ({sum(p.stat().st_size for p in dist.rglob('*') if p.is_file()) // 1024} KB)")
+    missing = missing_ui_assets(dist)
+    if missing:
+        report.add(
+            FAIL,
+            "web ui assets",
+            "index.html points at files that are not there: "
+            + ", ".join(missing[:3])
+            + " - run 'cd web-ui && npm run build'",
+        )
+    else:
+        report.add(OK, "web ui assets", "the hashed js/css bundles are present")
     font = dist / "fonts" / "Vazirmatn-Variable.woff2"
     if font.exists():
         report.add(OK, "local font", f"{font.name} ({font.stat().st_size // 1024} KB)")
     else:
         report.add(WARN, "local font", "font file missing - the UI falls back to a system font")
+
+
+def missing_ui_assets(dist: Path) -> List[str]:
+    """Bundles referenced by index.html that do not exist on disk."""
+    import re
+
+    index = dist / "index.html"
+    if not index.is_file():
+        return []
+    missing: List[str] = []
+    for match in re.findall(r'(?:src|href)="(/[^"]+)"', index.read_text(errors="ignore")):
+        if not match.startswith("/assets/"):
+            continue
+        if not (dist / match.lstrip("/")).is_file():
+            missing.append(match)
+    return missing
 
 
 def check_ui_urls(report: Report) -> None:
