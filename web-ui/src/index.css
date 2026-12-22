@@ -1,5 +1,16 @@
 @import "tailwindcss";
 
+/* فونت وزیرمتن محلی است (بدون CDN) تا رابط وب کامل آفلاین کار کند.
+   فایل: public/fonts/Vazirmatn-Variable.woff2 — مجوز SIL OFL 1.1 */
+@font-face {
+  font-family: "Vazirmatn";
+  src: url("/fonts/Vazirmatn-Variable.woff2") format("woff2-variations"),
+       url("/fonts/Vazirmatn-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* گرافیت — مینیمال فنی، تم پیش‌فرض وایب‌فارسی */
 :root {
   color-scheme: dark;

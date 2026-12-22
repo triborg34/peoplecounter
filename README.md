@@ -221,6 +221,24 @@ All variables use the `PCC_` prefix. The most important ones:
 | `PCC_CORS_ORIGINS` | `*` | Comma separated list of allowed origins |
 | `PCC_WEBHOOK_URLS` | - | Comma separated list of webhook targets |
 
+### Offline / air gapped deployment (Windows)
+
+Nothing is downloaded at runtime: the weights come from `data/models`, the UI is
+served from the prebuilt `web-ui/dist`, the Persian font ships with it and
+`PCC_OFFLINE_MODE=true` sets `YOLO_OFFLINE`/`YOLO_AUTOINSTALL` so Ultralytics
+cannot reach the network.
+
+1. On a machine with internet: `offline\prepare_windows.bat` (installs the
+   dependencies *and* stores every wheel in `offline\wheelhouse`).
+2. Copy the folder to the offline machine: `offline\install_windows.bat`
+   (`pip install --no-index --find-links offline\wheelhouse`).
+3. Start it: `run_windows.bat` opens a small window where you choose the port,
+   the host (`127.0.0.1` or `0.0.0.0`) and the engine, then press Start.
+4. Verify: `python tools/check_offline.py` prints a per-check table and
+   `RESULT: ready to run offline`.
+
+Full guide (Persian): [docs/offline-windows.md](docs/offline-windows.md).
+
 ### Inference backends (offline)
 
 Folder picking is done in `app/engine/model_paths.py`; everything is read from
@@ -588,8 +606,13 @@ app/
   webui.py       static build mount / Vite dev server launcher
 tests/
 web-ui/          React + Vite web UI (Persian RTL)
-tools/           api_smoke, compile_check
-docs/            refactor notes and change logs
+  dist/          prebuilt UI that the API serves (no Node.js needed at runtime)
+  public/fonts/  Vazirmatn, served locally (no CDN)
+tools/           export_model, check_offline, launcher_core, api_smoke, compile_check
+offline/         prepare_windows.bat (on a connected PC) + install_windows.bat
+run_windows.bat  Windows launcher (double click)
+run_windows.pyw  the graphical launcher window (Tk, port + engine picker)
+docs/            refactor notes, run guide, offline-windows guide
 .env.example
 requirements.txt
 build_exe.spec   (PyInstaller)

@@ -1,0 +1,377 @@
+"""People Counter - graphical launcher (Windows, and anywhere else with Tk).
+
+Run it with ``run_windows.bat`` on Windows (no console window) or
+``python run_windows.pyw``. Pick a port and press Start; everything is served
+from local files, so no internet is needed.
+
+The window is intentionally in English: Tk has no right-to-left text support,
+so Persian labels would be rendered in reverse. The web UI (opened in the
+browser) is the proper Persian/RTL interface.
+"""
+from __future__ import annotations
+
+import queue
+import subprocess
+import sys
+import threading
+import webbrowser
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+
+import tkinter as tk  # noqa: E402
+from tkinter import messagebox, ttk  # noqa: E402
+
+from tools import launcher_core as core  # noqa: E402
+
+HOSTS = ("127.0.0.1", "0.0.0.0")
+BACKENDS = ("auto", "pt", "onnx", "openvino", "engine")
+COLORS = {
+    "idle": "#6b7280",
+    "starting": "#d97706",
+    "running": "#16a34a",
+    "error": "#dc2626",
+    "stopping": "#d97706",
+}
+
+
+class LauncherApp:
+    """Main window: port / host / backend, live status and the server log."""
+
+    def __init__(self, root: tk.Tk) -> None:
+        self.root = root
+        self.settings = core.load_settings()
+        self.server: core.ServerProcess | None = None
+        self.stopping = threading.Event()
+        self.health: dict | None = None
+        # worker threads never touch Tk directly: they post events here and the
+        # main thread drains them (Tk is not thread safe)
+        self.events: queue.Queue = queue.Queue()
+
+        root.title("People Counter - Launcher")
+        root.minsize(760, 480)
+        root.protocol("WM_DELETE_WINDOW", self.on_close)
+
+        self.port_var = tk.StringVar(value=str(self.settings.get("port", 8000)))
+        self.host_var = tk.StringVar(value=str(self.settings.get("host", "127.0.0.1")))
+        self.backend_var = tk.StringVar(value=str(self.settings.get("backend", "auto")))
+        self.browser_var = tk.BooleanVar(value=bool(self.settings.get("open_browser", True)))
+        self.status_var = tk.StringVar(value="Ready")
+
+        self._build_widgets()
+        self._refresh_url()
+        self.root.after(100, self._drain_events)
+        self._apply_status("idle", "Ready - choose a port and press Start")
+        self.log("python: " + str(core.project_python()))
+        if not core.venv_exists():
+            self.log("note: .venv not found, using the interpreter that started this window")
+        if not core.ui_built():
+            self.log("warning: web-ui/dist is not built, the web interface will not be served")
+
+    # -- widgets ---------------------------------------------------------
+    def _build_widgets(self) -> None:
+        outer = ttk.Frame(self.root, padding=12)
+        outer.pack(fill="both", expand=True)
+
+        form = ttk.LabelFrame(outer, text="Run settings", padding=10)
+        form.pack(fill="x")
+
+        ttk.Label(form, text="Port").grid(row=0, column=0, sticky="w", padx=(0, 6))
+        self.port_entry = ttk.Spinbox(form, from_=1, to=65535, width=8, textvariable=self.port_var)
+        self.port_entry.grid(row=0, column=1, sticky="w")
+        self.port_var.trace_add("write", lambda *_: self._refresh_url())
+
+        ttk.Label(form, text="Host").grid(row=0, column=2, sticky="w", padx=(16, 6))
+        self.host_box = ttk.Combobox(form, values=HOSTS, textvariable=self.host_var, width=14)
+        self.host_box.grid(row=0, column=3, sticky="w")
+        self.host_var.trace_add("write", lambda *_: self._refresh_url())
+
+        ttk.Label(form, text="Engine").grid(row=0, column=4, sticky="w", padx=(16, 6))
+        ttk.Combobox(form, values=BACKENDS, textvariable=self.backend_var, width=10, state="readonly").grid(
+            row=0, column=5, sticky="w"
+        )
+
+        ttk.Checkbutton(form, text="Open the browser when the server is ready", variable=self.browser_var).grid(
+            row=1, column=0, columnspan=6, sticky="w", pady=(8, 0)
+        )
+
+        buttons = ttk.Frame(outer)
+        buttons.pack(fill="x", pady=10)
+        self.start_button = ttk.Button(buttons, text="Start  (F5)", command=self.start)
+        self.start_button.pack(side="left")
+        self.stop_button = ttk.Button(buttons, text="Stop  (Esc)", command=self.stop, state="disabled")
+        self.stop_button.pack(side="left", padx=6)
+        ttk.Button(buttons, text="Offline check", command=self.run_offline_check).pack(side="left", padx=6)
+        ttk.Button(buttons, text="Open in browser", command=self.open_browser).pack(side="left")
+
+        status_row = ttk.Frame(outer)
+        status_row.pack(fill="x")
+        self.dot = tk.Canvas(status_row, width=14, height=14, highlightthickness=0)
+        self.dot.pack(side="left")
+        self.dot_circle = self.dot.create_oval(2, 2, 12, 12, fill=COLORS["idle"], outline="")
+        ttk.Label(status_row, textvariable=self.status_var).pack(side="left", padx=8)
+        self.url_label = ttk.Label(status_row, text="", foreground="#2563eb")
+        self.url_label.pack(side="right")
+
+        log_frame = ttk.LabelFrame(outer, text="Server log", padding=6)
+        log_frame.pack(fill="both", expand=True, pady=(10, 0))
+        self.log_text = tk.Text(
+            log_frame,
+            height=14,
+            wrap="none",
+            background="#111114",
+            foreground="#e5e7eb",
+            insertbackground="#e5e7eb",
+            relief="flat",
+            font=("Consolas", 9),
+        )
+        scroll = ttk.Scrollbar(log_frame, orient="vertical", command=self.log_text.yview)
+        self.log_text.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.log_text.pack(side="left", fill="both", expand=True)
+        self.log_text.configure(state="disabled")
+
+        self.port_entry.focus_set()
+        self.root.bind("<F5>", lambda _event: self.start())
+        self.root.bind("<Escape>", lambda _event: self.stop())
+
+    # -- helpers ---------------------------------------------------------
+    def _apply_status(self, state: str, text: str) -> None:
+        self.status_var.set(text)
+        self.dot.itemconfigure(self.dot_circle, fill=COLORS.get(state, COLORS["idle"]))
+
+    def set_status(self, state: str, text: str) -> None:
+        """Safe to call from any thread."""
+        if threading.current_thread() is threading.main_thread():
+            self._apply_status(state, text)
+        else:
+            self.events.put(("status", state, text))
+
+    def _drain_events(self) -> None:
+        """Apply everything the worker threads posted, in the main thread."""
+        try:
+            while True:
+                event = self.events.get_nowait()
+                kind = event[0]
+                if kind == "log":
+                    self._append(event[1])
+                elif kind == "status":
+                    self._apply_status(event[1], event[2])
+                elif kind == "health":
+                    self._on_health(event[1])
+                elif kind == "exit":
+                    self._after_exit(event[1])
+        except queue.Empty:
+            pass
+        if self.root.winfo_exists():
+            self.root.after(100, self._drain_events)
+
+    def _url(self) -> str:
+        host = "127.0.0.1" if self.host_var.get() in ("0.0.0.0", "") else self.host_var.get()
+        port = self.port_var.get().strip() or "8000"
+        return f"http://{host}:{port}"
+
+    def _refresh_url(self) -> None:
+        self.url_label.configure(text=self._url())
+
+    def log(self, line: str) -> None:
+        """Safe to call from any thread."""
+        if threading.current_thread() is threading.main_thread():
+            self._append(line)
+        else:
+            self.events.put(("log", line))
+
+    def _append(self, line: str) -> None:
+        self.log_text.configure(state="normal")
+        self.log_text.insert("end", line + "\n")
+        self.log_text.see("end")
+        self.log_text.configure(state="disabled")
+
+    def _port(self) -> int | None:
+        try:
+            port = int(self.port_var.get().strip())
+        except ValueError:
+            messagebox.showerror("Invalid port", "The port must be a number between 1 and 65535.")
+            return None
+        if not 1 <= port <= 65535:
+            messagebox.showerror("Invalid port", "The port must be between 1 and 65535.")
+            return None
+        return port
+
+    def _save_settings(self, port: int) -> None:
+        self.settings.update(
+            port=port,
+            host=self.host_var.get(),
+            backend=self.backend_var.get(),
+            open_browser=bool(self.browser_var.get()),
+        )
+        core.save_settings(self.settings)
+
+    # -- run -------------------------------------------------------------
+    def start(self) -> None:
+        if self.server is not None and self.server.running:
+            return
+        port = self._port()
+        if port is None:
+            return
+        host = self.host_var.get() or "127.0.0.1"
+
+        if not core.port_is_free(host, port):
+            messagebox.showerror("Port in use", f"Port {port} is already used. Pick another one.")
+            return
+
+        python = core.project_python()
+        self.set_status("starting", "Checking the dependencies ...")
+        self.log("- checking the python dependencies ...")
+        self.root.update_idletasks()
+        missing = core.missing_runtime_modules(python)
+        if missing:
+            self.set_status("error", "Dependencies are missing")
+            self.log("missing packages: " + ", ".join(missing))
+            messagebox.showerror(
+                "Dependencies are missing",
+                "These packages could not be imported:\n\n  "
+                + "\n  ".join(missing)
+                + "\n\nOffline install:  offline\\install_windows.bat"
+                + "\nOnline install:   .venv\\Scripts\\pip install -r requirements.txt",
+            )
+            return
+        if not core.ui_built():
+            if not messagebox.askyesno(
+                "Web UI not built",
+                "web-ui/dist was not found. The API and /docs will work but the web UI "
+                "will not be served.\n\nContinue anyway?",
+            ):
+                self.set_status("idle", "Ready")
+                return
+
+        self.stopping.clear()
+        self.server = core.ServerProcess(
+            python=python,
+            host=host,
+            port=port,
+            backend=self.backend_var.get() or "auto",
+            on_line=self.log,
+            on_exit=self._on_exit,
+        )
+        try:
+            self.server.start()
+        except OSError as exc:
+            self.set_status("error", "Could not start")
+            self.log("start failed: " + str(exc))
+            messagebox.showerror("Could not start", str(exc))
+            return
+
+        self._save_settings(port)
+        self.start_button.configure(state="disabled")
+        self.stop_button.configure(state="normal")
+        self.port_entry.configure(state="disabled")
+        self.set_status("starting", "Starting the server ...")
+        self.log(f"starting on {self._url()} (engine: {self.backend_var.get() or 'auto'})")
+        threading.Thread(
+            target=self._await_health, args=(self._url(),), name="health", daemon=True
+        ).start()
+
+    def _await_health(self, url: str) -> None:
+        # NOTE: no Tk access here - the url was read in the main thread
+        health = core.wait_for_health(url, timeout=120.0, stop_flag=self.stopping.is_set)
+        if self.stopping.is_set():
+            return
+        if health is None:
+            self.set_status("error", "The server did not answer (see the log)")
+            return
+        self.events.put(("health", health))
+
+    def _on_health(self, health: dict) -> None:
+        """Main thread: report what /health says."""
+        self.health = health
+        backend = health.get("detector_backend") or "?"
+        device = health.get("detector_device") or "?"
+        detector = "active" if health.get("detector_available") else "disabled"
+        self._apply_status("running", f"Running - engine {backend} on {device} (detector: {detector})")
+        self._append(f"server ready: {self._url()}  |  engine: {backend}/{device}")
+        if not health.get("detector_available"):
+            self._append("warning: the detector did not load - run tools/check_offline.py")
+        if self.browser_var.get():
+            self._apply_browser()
+
+    def _apply_browser(self) -> None:
+        webbrowser.open(self._url())
+
+    def _on_exit(self, code: int) -> None:
+        self.events.put(("exit", code))
+
+    def _after_exit(self, code: int) -> None:
+        self.start_button.configure(state="normal")
+        self.stop_button.configure(state="disabled")
+        self.port_entry.configure(state="normal")
+        if self.stopping.is_set() or code == 0:
+            self._apply_status("idle", "Stopped")
+        else:
+            self._apply_status("error", f"The server exited with code {code}")
+        self._append(f"- server stopped (code {code})")
+
+    def stop(self) -> None:
+        if self.server is None or not self.server.running:
+            return
+        self.stopping.set()
+        self.set_status("stopping", "Stopping ...")
+        self.log("- asking the server to stop ...")
+        threading.Thread(target=self._stop_worker, name="stop", daemon=True).start()
+
+    def _stop_worker(self) -> None:
+        code = self.server.stop() if self.server else 0
+        self.log(f"- clean shutdown finished (code {code})")
+
+    # -- tools -----------------------------------------------------------
+    def open_browser(self) -> None:
+        self._apply_browser()
+
+    def run_offline_check(self) -> None:
+        python = core.project_python()
+        script = BASE_DIR / "tools" / "check_offline.py"
+        self.log("- running the offline check ...")
+        try:
+            result = subprocess.run(
+                [str(python), str(script)],
+                cwd=str(BASE_DIR),
+                capture_output=True,
+                text=True,
+                timeout=180,
+                encoding="utf-8",
+                errors="replace",
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            self.log("offline check could not run: " + str(exc))
+            return
+        for line in (result.stdout or "").splitlines():
+            self.log("  " + line)
+        if result.returncode != 0:
+            self.log("result: some checks failed (see above)")
+
+    # -- close -----------------------------------------------------------
+    def on_close(self) -> None:
+        if self.server is not None and self.server.running:
+            if not messagebox.askyesno("Close", "The server is running. Stop it and close the window?"):
+                return
+            self.stopping.set()
+            self.server.stop()
+        self.root.destroy()
+
+
+def main() -> int:
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:  # no display / broken Tk
+        print("Tk is not available:", exc, file=sys.stderr)
+        print("Run headless instead: python -m app --host 127.0.0.1 --port 8000", file=sys.stderr)
+        return 2
+    LauncherApp(root)
+    root.mainloop()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

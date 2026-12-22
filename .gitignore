@@ -3,7 +3,7 @@ __pycache__/
 *.egg-info/
 .eggs/
 build/
-dist/
+/dist/
 *.spec.bak
 .venv/
 .venv-*/
@@ -23,5 +23,5 @@ node_modules/
 .vscode
 # local build / cache artefacts
 .ruff_cache/
-web-ui/dist/
 .freepi/
+offline/wheelhouse/

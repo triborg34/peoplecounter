@@ -31,6 +31,7 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
-    sourcemap: true,
+    // no source maps: the build is committed so the app can run without Node.js
+    sourcemap: false,
   },
 })
