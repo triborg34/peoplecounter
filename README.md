@@ -547,11 +547,18 @@ posted as `{"event": "count", "data": {...}}`.
 
 ## Building a standalone executable
 
-One click on Windows (builds the UI, embeds the weights, runs PyInstaller):
+Two executables are built - **the target PC needs no Python at all**:
+
+| file | what it is |
+| ---- | ---------- |
+| `PeopleCounter.exe` | the server: API, engine, web UI build, font (and the weights when `data/models` exists at build time) |
+| `PeopleCounterLauncher.exe` | a few-MB window that starts `PeopleCounter.exe` on the port you pick (`--port`, `--host`), shows its log and opens the browser |
+
+One click on Windows:
 
 ```bat
-build_windows.bat            :: dist\PeopleCounter\  (folder, fast start)
-build_windows_onefile.bat    :: dist\PeopleCounter.exe (single portable file)
+build_windows.bat            :: dist\PeopleCounter\PeopleCounter.exe + PeopleCounterLauncher.exe
+build_windows_onefile.bat    :: dist\PeopleCounter.exe (everything in one file, launcher included)
 ```
 
 Or by hand:
@@ -559,9 +566,17 @@ Or by hand:
 ```bash
 pip install pyinstaller
 npm --prefix web-ui ci && npm --prefix web-ui run build   # the UI is committed, run this after editing it
-pyinstaller build_exe.spec            # folder build
-pyinstaller build_exe_onefile.spec    # single file build
+pyinstaller build_exe.spec            # the server  -> dist/PeopleCounter/
+pyinstaller launcher_exe.spec         # the launcher -> dist/PeopleCounterLauncher.exe
 ```
+
+The launcher looks for `PeopleCounter.exe` next to itself, in `PeopleCounter/`
+or in `server/`; *Browse...* lets you point elsewhere (the choice is saved in
+`data/launcher.json`). Copy the `dist\PeopleCounter` folder (launcher included)
+to the target PC and double click the launcher.
+
+Without a launcher the server is still usable directly:
+`PeopleCounter.exe --host 0.0.0.0 --port 8080 --no-web`.
 
 The result is `dist/PeopleCounter/PeopleCounter.exe` - the **graphical launcher
 and the server in one file tree**:
@@ -631,9 +646,12 @@ tools/           export_model, check_offline, launcher_core, api_smoke, compile_
 offline/         prepare_windows.bat (on a connected PC) + install_windows.bat
 run_windows.bat  Windows launcher (double click)
 run_windows.pyw  the graphical launcher window (Tk, port + engine picker)
+run_server.py    headless entry point used by the packaged server exe
 build_windows.bat          build dist\PeopleCounter (folder)
 build_windows_onefile.bat  build dist\PeopleCounter.exe (single file)
-build_exe.spec / build_exe_onefile.spec   the PyInstaller recipes
+build_exe.spec            the PyInstaller recipe for the server exe
+launcher_exe.spec         the recipe for the small launcher exe
+build_exe_onefile.spec    the recipe for the all-in-one exe
 docs/            refactor notes, run guide, offline-windows guide
 .env.example
 requirements.txt

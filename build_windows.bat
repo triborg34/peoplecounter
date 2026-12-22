@@ -1,36 +1,39 @@
 @echo off
 rem ---------------------------------------------------------------------------
-rem  Build dist\PeopleCounter\  (folder build: the launcher GUI + API server)
+rem  Build the two executables (nothing on the target PC needs Python):
 rem
-rem  Run this on Windows. It builds the web UI if Node.js is available, embeds
-rem  the model weights from data\models when they exist, and calls PyInstaller.
+rem    dist\PeopleCounter\PeopleCounter.exe          the server (app + web UI)
+rem    dist\PeopleCounter\PeopleCounterLauncher.exe  the launcher window
+rem
+rem  Double click PeopleCounterLauncher.exe, choose a port, press Start.
 rem ---------------------------------------------------------------------------
 setlocal
 cd /d "%~dp0"
 title People Counter - build exe
 
 echo ============================================================
-echo   People Counter - build the Windows executable
+echo   People Counter - build server + launcher executables
 echo ============================================================
 echo.
 
 where python >nul 2>nul
 if errorlevel 1 (
-    echo ERROR: Python was not found. Install Python 3.11+ and add it to PATH.
+    echo ERROR: Python was not found on THIS build machine.
+    echo        Install Python 3.11+ ^(python.org^) - the target PC does not need it.
     pause
     exit /b 1
 )
 
 if not exist ".venv\Scripts\python.exe" (
-    echo [1/5] creating .venv ...
+    echo [1/6] creating .venv ...
     python -m venv .venv
     if errorlevel 1 goto :failed
 ) else (
-    echo [1/5] .venv already exists
+    echo [1/6] .venv already exists
 )
 set "PY=.venv\Scripts\python.exe"
 
-echo [2/5] installing the runtime requirements (needed at build time) ...
+echo [2/6] installing the build requirements ...
 "%PY%" -m pip install --quiet "pyinstaller>=6.3"
 "%PY%" -c "import fastapi, cv2, torch, ultralytics" 2>nul
 if errorlevel 1 (
@@ -38,17 +41,13 @@ if errorlevel 1 (
     "%PY%" -m pip install -q -r requirements.txt
 )
 
-echo [3/5] building the web UI ...
-if exist "web-ui\dist\index.html" (
-    echo     a build already exists ^(web-ui\dist^)
-)
+echo [3/6] building the web UI ...
 where npm >nul 2>nul
 if errorlevel 1 (
-    if not exist "web-ui\dist\index.html" (
-        echo     WARNING: Node.js not found and no prebuilt web-ui\dist - the exe would
-        echo              serve the API without the web interface.
+    if exist "web-ui\dist\index.html" (
+        echo     Node.js not found - using the committed web-ui\dist
     ) else (
-        echo     Node.js not found, using the committed web-ui\dist
+        echo     WARNING: no Node.js and no web-ui\dist - the server would have no UI
     )
 ) else (
     pushd web-ui
@@ -58,27 +57,33 @@ if errorlevel 1 (
 )
 
 if not exist "data\models\yolov8n.pt" (
-    echo [4/5] WARNING: data\models\yolov8n.pt not found - copying the weights into
-    echo        dist\PeopleCounter\data\models after the build is required.
+    echo [4/6] WARNING: data\models\yolov8n.pt not found - copy the weights into
+    echo        dist\PeopleCounter\data\models after the build.
 ) else (
-    echo [4/5] model weights found, they will be embedded
+    echo [4/6] model weights found, they will be embedded
 )
 
-echo [5/5] running PyInstaller ...
+echo [5/6] building the server executable ...
 "%PY%" -m PyInstaller --noconfirm --clean build_exe.spec
 if errorlevel 1 goto :failed
 
+echo [6/6] building the launcher executable ...
+"%PY%" -m PyInstaller --noconfirm --clean launcher_exe.spec
+if errorlevel 1 goto :failed
+
+if exist "dist\PeopleCounterLauncher.exe" copy /y "dist\PeopleCounterLauncher.exe" "dist\PeopleCounter\" >nul
+
 echo.
 echo ============================================================
-echo   DONE
-echo     launcher : dist\PeopleCounter\PeopleCounter.exe
-echo     headless : dist\PeopleCounter\PeopleCounter.exe --port 8080 --no-web
+echo   DONE - both files are in dist\PeopleCounter\
+echo     PeopleCounterLauncher.exe   double click this one
+echo     PeopleCounter.exe           the server ^(started by the launcher^)
 echo.
 echo   data\, logs\, reports\ and .env are created next to the exe.
-echo   If the weights were not embedded, copy them to
-echo     dist\PeopleCounter\data\models\
+echo   Copy the whole dist\PeopleCounter folder to the target PC;
+echo   no Python is needed there.
 echo ============================================================
-if exist "dist\PeopleCounter\PeopleCounter.exe" explorer "dist\PeopleCounter"
+if exist "dist\PeopleCounter" explorer "dist\PeopleCounter"
 pause
 exit /b 0
 

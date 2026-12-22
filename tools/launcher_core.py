@@ -176,6 +176,34 @@ def missing_runtime_modules(python: Path, base: Path = BASE_DIR) -> List[str]:
     return [pip_names.get(name, name) for name in missing]
 
 
+#: names the packaged server executable may have
+SERVER_EXE_NAMES = ("PeopleCounter.exe", "PeopleCounter", "peoplecounter.exe", "peoplecounter")
+
+
+def find_server_exe(launcher_dir: Optional[Path] = None, explicit: str = "") -> Optional[Path]:
+    """Find the PeopleCounter executable that the launcher should start.
+
+    Looked up next to the launcher, then in a ``PeopleCounter/`` or ``server/``
+    subfolder. ``explicit`` (a saved choice from the GUI) wins when it exists.
+    """
+    if explicit:
+        candidate = Path(explicit)
+        if candidate.is_file():
+            return candidate
+    root = launcher_dir or (Path(sys.executable).resolve().parent if is_frozen() else BASE_DIR)
+    for name in SERVER_EXE_NAMES:
+        for folder in (root, root / "PeopleCounter", root / "server"):
+            candidate = folder / name
+            if candidate.is_file():
+                return candidate
+    return None
+
+
+def build_server_command(server_exe: Path, host: str, port: int) -> List[str]:
+    """Command line for the packaged server (``python -m app`` equivalent)."""
+    return [str(server_exe), "--host", host, "--port", str(port), "--no-web"]
+
+
 def ui_built(base: Path = BASE_DIR) -> bool:
     """True when a web UI build can be served (bundled build included)."""
     if is_frozen():
@@ -240,8 +268,10 @@ class ServerProcess:
         on_line: Optional[Callable[[str], None]] = None,
         on_exit: Optional[Callable[[int], None]] = None,
         base: Path = BASE_DIR,
+        server_exe: Optional[Path] = None,
     ) -> None:
         self.python = python
+        self.server_exe = server_exe
         self.host = host
         self.port = port
         self.backend = backend
@@ -264,14 +294,21 @@ class ServerProcess:
     def base_url(self) -> str:
         return f"http://{self.url_host}:{self.port}"
 
+    def command(self) -> List[str]:
+        if self.server_exe is not None:
+            return build_server_command(self.server_exe, self.host, self.port)
+        return build_command(self.python, self.host, self.port, self.backend)
+
     def start(self) -> None:
         if self.running:
             return
         kwargs: dict = {}
         if os.name == "nt":  # pragma: no cover - Windows only
-            kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+            kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | getattr(
+                subprocess, "CREATE_NO_WINDOW", 0
+            )
         self.process = subprocess.Popen(
-            build_command(self.python, self.host, self.port, self.backend),
+            self.command(),
             cwd=str(self.base),
             env=child_env(self.backend),
             stdout=subprocess.PIPE,
@@ -473,8 +510,25 @@ def create_runner(
     on_line: Optional[Callable[[str], None]] = None,
     on_exit: Optional[Callable[[int], None]] = None,
     base: Path = BASE_DIR,
+    server_exe: Optional[Path] = None,
 ):
-    """Pick the right runner: embedded inside the .exe, subprocess in source mode."""
+    """Pick the right runner.
+
+    1. a packaged ``PeopleCounter.exe`` next to the launcher -> start it,
+    2. no server exe but we are frozen (all-in-one build) -> run it in-process,
+    3. source folder -> ``python -m app`` as a child process.
+    """
+    if server_exe is not None:
+        return ServerProcess(
+            python=python,
+            host=host,
+            port=port,
+            backend=backend,
+            on_line=on_line,
+            on_exit=on_exit,
+            base=server_exe.resolve().parent,
+            server_exe=server_exe,
+        )
     if is_frozen():
         return EmbeddedServer(host=host, port=port, backend=backend, on_line=on_line, on_exit=on_exit)
     return ServerProcess(

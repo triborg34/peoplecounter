@@ -267,3 +267,101 @@ def test_seed_runtime_data_copies_the_bundled_models(tmp_path, monkeypatch):
 
 def test_seed_runtime_data_does_nothing_in_source_mode(tmp_path):
     assert core.seed_runtime_data(tmp_path) == []
+
+
+# --- launcher -> server executable ------------------------------------------
+def make_server_exe(folder: Path, name: str = "PeopleCounter.exe") -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    exe = folder / name
+    exe.write_text("")
+    exe.chmod(0o755)
+    return exe
+
+
+def test_find_server_exe_next_to_the_launcher(tmp_path):
+    exe = make_server_exe(tmp_path)
+    assert core.find_server_exe(tmp_path) == exe
+
+
+def test_find_server_exe_in_subfolders(tmp_path):
+    exe = make_server_exe(tmp_path / "PeopleCounter")
+    assert core.find_server_exe(tmp_path) == exe
+    other = make_server_exe(tmp_path / "server", name="PeopleCounter")
+    (tmp_path / "PeopleCounter" / "PeopleCounter.exe").unlink()
+    assert core.find_server_exe(tmp_path) == other
+
+
+def test_find_server_exe_prefers_the_saved_choice(tmp_path):
+    make_server_exe(tmp_path)
+    saved = make_server_exe(tmp_path / "elsewhere", name="Custom.exe")
+    assert core.find_server_exe(tmp_path, explicit=str(saved)) == saved
+    # a stale saved path falls back to the automatic search
+    assert core.find_server_exe(tmp_path, explicit=str(tmp_path / "gone.exe")) is not None
+
+
+def test_find_server_exe_returns_none_when_missing(tmp_path):
+    assert core.find_server_exe(tmp_path) is None
+
+
+def test_build_server_command_uses_the_port_and_host():
+    command = core.build_server_command(Path("C:/app/PeopleCounter.exe"), "0.0.0.0", 9123)
+    assert command[0].endswith("PeopleCounter.exe")
+    assert command[command.index("--port") + 1] == "9123"
+    assert command[command.index("--host") + 1] == "0.0.0.0"
+    assert "--no-web" in command
+
+
+def test_server_process_runs_the_packaged_executable(monkeypatch, tmp_path):
+    exe = make_server_exe(tmp_path)
+    captured: dict = {}
+
+    class FakePopen:
+        def __init__(self, command, **kwargs):
+            captured["command"] = command
+            captured["cwd"] = kwargs.get("cwd")
+            self.stdout = None
+
+        def poll(self):
+            return 0
+
+        def wait(self, timeout=None):
+            return 0
+
+    monkeypatch.setattr(core.subprocess, "Popen", FakePopen)
+    runner = core.create_runner(Path("py"), "127.0.0.1", 8130, "pt", server_exe=exe)
+    assert isinstance(runner, core.ServerProcess)
+    runner.start()
+    assert captured["command"][0] == str(exe)
+    assert captured["cwd"] == str(tmp_path)
+
+
+def test_create_runner_prefers_the_server_exe_over_the_embedded_server(tmp_path, monkeypatch):
+    exe = make_server_exe(tmp_path)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    runner = core.create_runner(Path("py"), "127.0.0.1", 8130, "auto", server_exe=exe)
+    assert isinstance(runner, core.ServerProcess)
+
+
+def test_run_server_script_is_the_packaged_entry_point():
+    """Frozen executables cannot use app/__main__.py (relative import)."""
+    import run_server
+
+    assert callable(run_server.main)
+    source = (BASE_DIR / "run_server.py").read_text()
+    assert "from ." not in source  # absolute imports only
+
+
+def test_server_spec_uses_run_server():
+    spec = (BASE_DIR / "build_exe.spec").read_text()
+    assert '"run_server.py"' in spec
+
+
+def test_runtime_dir_is_next_to_the_frozen_executable(tmp_path, monkeypatch):
+    from app import config
+
+    fake_exe = tmp_path / "PeopleCounter.exe"
+    fake_exe.write_text("")
+    assert config.runtime_dir() == config.BASE_DIR  # source mode
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(fake_exe))
+    assert config.runtime_dir() == tmp_path

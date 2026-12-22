@@ -126,8 +126,8 @@ run_windows.bat
 اگر نمی‌خواهی پایتون روی ماشین مقصد نصب باشد، روی همان ماشین متصل:
 
 ```bat
-build_windows.bat              :: پوشه‌ای: dist\PeopleCounter\
-build_windows_onefile.bat      :: تک‌فایل: dist\PeopleCounter.exe
+build_windows.bat              :: دو فایل: PeopleCounter.exe + PeopleCounterLauncher.exe
+build_windows_onefile.bat      :: همه‌چیز در یک فایل: dist\PeopleCounter.exe
 ```
 
 یا دستی:
@@ -138,11 +138,15 @@ npm --prefix web-ui ci && npm --prefix web-ui run build
 .venv\Scripts\pyinstaller build_exe.spec          :: یا build_exe_onefile.spec
 ```
 
-خروجی `dist\PeopleCounter\` را کپی کن؛ همین یک پوشه کافی است:
+خروجی `dist\PeopleCounter\` را کپی کن؛ همین یک پوشه کافی است و روی ماشین مقصد
+**نه پایتون لازم است نه `.venv`**:
 
-- `PeopleCounter.exe` با دوبار کلیک → پنجره‌ی لانچر (پورت/میزبان/موتور) و سرور
-  **داخل همان فرآیند** اجرا می‌شود (پس نه پایتون لازم است نه `.venv`).
-- `PeopleCounter.exe --port 8080 --no-web` → حالت بدون پنجره (سرویس/اسکریپت).
+- `PeopleCounterLauncher.exe` ← دوبار کلیک: پنجره‌ی انتخاب پورت/میزبان/موتور را باز
+  می‌کند و `PeopleCounter.exe` را با همان پورت اجرا می‌کند (لاگ را هم نشان می‌دهد).
+- `PeopleCounter.exe` ← خود سرور؛ می‌توانی مستقیم هم اجرا کنی:
+  `PeopleCounter.exe --port 8080 --no-web`.
+- لانچر `PeopleCounter.exe` را کنار خودش، یا در پوشه‌های `PeopleCounter\`/`server\`
+  پیدا می‌کند؛ با دکمه‌ی **Browse...** هم می‌شود مسیر دیگری داد (ذخیره می‌شود).
 - `data\`، `logs\`، `reports\` و `.env` **کنار exe** ساخته می‌شوند. اگر وزن مدل هنگام
   بیلد در `data\models` بوده باشد، اولین اجرا خودکار آن را کنار exe کپی می‌کند؛
   وگرنه دستی در `dist\PeopleCounter\data\models\` بگذارش.

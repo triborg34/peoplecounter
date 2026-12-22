@@ -30,7 +30,7 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 import tkinter as tk  # noqa: E402
-from tkinter import messagebox, ttk  # noqa: E402
+from tkinter import filedialog, messagebox, ttk  # noqa: E402
 
 from tools import launcher_core as core  # noqa: E402
 
@@ -51,7 +51,10 @@ class LauncherApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.settings = core.load_settings()
-        self.server: core.ServerProcess | None = None
+        self.server: core.ServerProcess | core.EmbeddedServer | None = None
+        self.server_exe: Path | None = core.find_server_exe(
+            explicit=str(self.settings.get("server_exe", ""))
+        )
         self.stopping = threading.Event()
         self.health: dict | None = None
         # worker threads never touch Tk directly: they post events here and the
@@ -72,16 +75,20 @@ class LauncherApp:
         self._refresh_url()
         self.root.after(100, self._drain_events)
         self._apply_status("idle", "Ready - choose a port and press Start")
-        if core.is_frozen():
-            self.log("mode: packaged executable (server runs inside this program)")
+        if self.server_exe is not None:
+            self.log("launcher: " + str(Path(sys.executable).resolve()))
+            self.log("server  : " + str(self.server_exe))
+            self._apply_status("idle", "Ready - choose a port and press Start")
+        elif core.is_frozen():
+            self.log("mode: all-in-one build (this program contains the server)")
             self.log("data folder: " + str(core.runtime_root() / "data"))
         else:
             self.log("mode: source folder")
             self.log("python: " + str(core.project_python()))
             if not core.venv_exists():
                 self.log("note: .venv not found, using the interpreter that started this window")
-        if not core.ui_built():
-            self.log("warning: the web UI build was not found, the interface will not be served")
+            if not core.ui_built():
+                self.log("warning: the web UI build was not found, the interface will not be served")
 
     # -- widgets ---------------------------------------------------------
     def _build_widgets(self) -> None:
@@ -108,6 +115,13 @@ class LauncherApp:
 
         ttk.Checkbutton(form, text="Open the browser when the server is ready", variable=self.browser_var).grid(
             row=1, column=0, columnspan=6, sticky="w", pady=(8, 0)
+        )
+
+        ttk.Label(form, text="Server file").grid(row=2, column=0, sticky="w", pady=(8, 0))
+        self.server_label = ttk.Label(form, text="-", foreground="#2563eb")
+        self.server_label.grid(row=2, column=1, columnspan=4, sticky="w", pady=(8, 0))
+        ttk.Button(form, text="Browse ...", command=self.choose_server_exe).grid(
+            row=2, column=5, sticky="e", pady=(8, 0)
         )
 
         buttons = ttk.Frame(outer)
@@ -146,6 +160,7 @@ class LauncherApp:
         self.log_text.pack(side="left", fill="both", expand=True)
         self.log_text.configure(state="disabled")
 
+        self._refresh_server_label()
         self.port_entry.focus_set()
         self.root.bind("<F5>", lambda _event: self.start())
         self.root.bind("<Escape>", lambda _event: self.stop())
@@ -189,6 +204,28 @@ class LauncherApp:
     def _refresh_url(self) -> None:
         self.url_label.configure(text=self._url())
 
+    def _refresh_server_label(self) -> None:
+        text = str(self.server_exe) if self.server_exe is not None else "not found (all-in-one mode)"
+        if core.is_frozen() and self.server_exe is None:
+            text = "not found - pick PeopleCounter.exe"
+        self.server_label.configure(text=text)
+
+    def choose_server_exe(self) -> None:
+        """Let the user point at the packaged server executable."""
+        initial = str(self.server_exe.parent if self.server_exe else core.runtime_root())
+        chosen = filedialog.askopenfilename(
+            title="Select the People Counter server executable",
+            initialdir=initial,
+            filetypes=[("Executable", "*.exe"), ("All files", "*.*")],
+        )
+        if not chosen:
+            return
+        self.server_exe = Path(chosen)
+        self.settings["server_exe"] = str(self.server_exe)
+        core.save_settings(self.settings)
+        self._refresh_server_label()
+        self.log("server  : " + str(self.server_exe))
+
     def log(self, line: str) -> None:
         """Safe to call from any thread."""
         if threading.current_thread() is threading.main_thread():
@@ -220,7 +257,19 @@ class LauncherApp:
             backend=self.backend_var.get(),
             open_browser=bool(self.browser_var.get()),
         )
+        if self.server_exe is not None:
+            self.settings["server_exe"] = str(self.server_exe)
         core.save_settings(self.settings)
+
+    @staticmethod
+    def _has_bundled_app() -> bool:
+        """True in the all-in-one build (the server code is inside this exe)."""
+        import importlib.util
+
+        try:
+            return importlib.util.find_spec("app.server") is not None
+        except (ImportError, ValueError):
+            return False
 
     # -- run -------------------------------------------------------------
     def start(self) -> None:
@@ -235,12 +284,24 @@ class LauncherApp:
             messagebox.showerror("Port in use", f"Port {port} is already used. Pick another one.")
             return
 
+        embedded = self.server_exe is None and core.is_frozen() and self._has_bundled_app()
+        if self.server_exe is None and not embedded:
+            self.set_status("error", "The server executable was not found")
+            messagebox.showerror(
+                "PeopleCounter.exe not found",
+                "Put PeopleCounter.exe (and its _internal folder) next to this launcher,\n"
+                "or use Browse... to select it.\n\nBuild it with build_windows.bat on a "
+                "machine with internet.",
+            )
+            return
+
         python = core.project_python()
         self.set_status("starting", "Checking the dependencies ...")
         self.log("- checking the python dependencies ...")
         self.root.update_idletasks()
-        # a frozen build ships its own interpreter and packages
-        missing = [] if core.is_frozen() else core.missing_runtime_modules(python)
+        # the packaged server brings its own interpreter and packages
+        skip_probe = embedded or self.server_exe is not None
+        missing = [] if skip_probe else core.missing_runtime_modules(python)
         if missing:
             self.set_status("error", "Dependencies are missing")
             self.log("missing packages: " + ", ".join(missing))
@@ -252,7 +313,7 @@ class LauncherApp:
                 + "\nOnline install:   .venv\\Scripts\\pip install -r requirements.txt",
             )
             return
-        if not core.ui_built():
+        if not skip_probe and not core.ui_built():
             if not messagebox.askyesno(
                 "Web UI not built",
                 "web-ui/dist was not found. The API and /docs will work but the web UI "
@@ -269,6 +330,7 @@ class LauncherApp:
             backend=self.backend_var.get() or "auto",
             on_line=self.log,
             on_exit=self._on_exit,
+            server_exe=self.server_exe,
         )
         try:
             self.server.start()
@@ -283,7 +345,10 @@ class LauncherApp:
         self.stop_button.configure(state="normal")
         self.port_entry.configure(state="disabled")
         self.set_status("starting", "Starting the server ...")
-        self.log(f"starting on {self._url()} (engine: {self.backend_var.get() or 'auto'})")
+        how = str(self.server_exe) if self.server_exe is not None else (
+            "in-process server" if embedded else "python -m app"
+        )
+        self.log(f"starting {how} on {self._url()} (engine: {self.backend_var.get() or 'auto'})")
         threading.Thread(
             target=self._await_health, args=(self._url(),), name="health", daemon=True
         ).start()
@@ -382,10 +447,17 @@ def main() -> int:
 
         os.chdir(core.runtime_root())
         core.prepare_environment(os.environ.get("PCC_BACKEND", "auto"))
-    # `PeopleCounter.exe --port 8080 --no-web` = headless server, no window
+    # all-in-one build: `--port 8080 --no-web` runs the server without a window
     if len(sys.argv) > 1:
-        from app.server import main as server_main
-
+        try:
+            from app.server import main as server_main
+        except ImportError:
+            print(
+                "This launcher build has no server inside; "
+                "start PeopleCounter.exe --port <port> --no-web instead.",
+                file=sys.stderr,
+            )
+            return 3
         server_main()
         return 0
     try:

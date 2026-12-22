@@ -1,14 +1,15 @@
-# PyInstaller build script - packages the graphical launcher + API server.
+# PyInstaller build script - the SERVER executable (no Python needed).
 #
-#   pyinstaller build_exe.spec
+#   pyinstaller build_exe.spec      ->  dist/PeopleCounter/PeopleCounter.exe
 #
-# Result (one folder, no installer needed):
-#   dist/PeopleCounter/PeopleCounter.exe   <- double click: launcher window
-#   dist/PeopleCounter/PeopleCounter.exe --port 8080 --no-web   <- headless
+# It contains the whole application: API, engine, web UI build, Persian font and
+# (when data/models exists here) the model weights. Start it directly for a
+# headless server, or let PeopleCounterLauncher.exe (launcher_exe.spec) start it
+# on the port you pick:
 #
-# Everything the app needs is inside the folder (web UI build, fonts, and the
-# model weights when data/models/yolov8n.pt exists here). The writable data
-# lives next to the executable: dist/PeopleCounter/data, logs, reports.
+#   dist/PeopleCounter/PeopleCounter.exe --port 8080 --no-web
+#
+# Writable data lives next to the executable: data/, logs/, reports/, .env.
 import os
 
 from PyInstaller.utils.hooks import collect_submodules
@@ -42,11 +43,6 @@ hiddenimports = [
     "openpyxl",
     "reportlab",
     "psutil",
-    "tkinter",
-    "tkinter.ttk",
-    "tkinter.messagebox",
-    "tools",
-    "tools.launcher_core",
 ]
 
 # the inference backend that happens to be installed in the build environment
@@ -62,7 +58,7 @@ for module, package in (("onnxruntime", "onnxruntime"), ("openvino", "openvino")
         pass
 
 a = Analysis(
-    ["run_windows.pyw"],
+    ["run_server.py"],
     pathex=[os.path.abspath(".")],
     binaries=[],
     datas=datas,
@@ -70,7 +66,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["matplotlib", "PyQt5", "PyQt6", "PySide2", "PySide6", "notebook"],
+    excludes=["tkinter", "matplotlib", "PyQt5", "PyQt6", "PySide2", "PySide6", "notebook"],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,
@@ -89,7 +85,7 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=True,
-    console=False,  # graphical launcher; the log is shown in the window
+    console=True,  # a real server: keep stdout/stderr (the launcher hides the window)
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,

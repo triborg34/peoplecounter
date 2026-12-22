@@ -6,6 +6,7 @@ Every value can be overridden with a ``PCC_`` prefixed environment variable, e.g
 from __future__ import annotations
 
 import json
+import sys
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any, List
@@ -18,7 +19,22 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 CsvList = Annotated[List[str], NoDecode]
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = BASE_DIR / "data"
+
+
+def runtime_dir() -> Path:
+    """Folder for writable files: data, logs and reports.
+
+    In a PyInstaller build the code lives inside the (temporary) unpack folder,
+    so the database and logs go next to the executable instead - otherwise they
+    would vanish on the next start.
+    """
+    if getattr(sys, "frozen", False) or hasattr(sys, "_MEIPASS"):
+        return Path(sys.executable).resolve().parent
+    return BASE_DIR
+
+
+RUNTIME_DIR = runtime_dir()
+DATA_DIR = RUNTIME_DIR / "data"
 
 #: Inference backends the engine can load (all from local files, never downloaded).
 BACKENDS = ("auto", "pt", "onnx", "openvino", "engine")
@@ -29,7 +45,8 @@ OPENVINO_DEVICES = ("cpu", "intel:gpu", "intel:npu", "auto")
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="PCC_",
-        env_file=(BASE_DIR / ".env", ".env"),
+        # later files win: the one next to the .exe overrides the bundled one
+        env_file=(BASE_DIR / ".env", ".env", RUNTIME_DIR / ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
@@ -38,7 +55,7 @@ class Settings(BaseSettings):
     # --- general -------------------------------------------------------
     app_name: str = "People Counter"
     log_level: str = "INFO"
-    log_dir: str = str(BASE_DIR / "logs")
+    log_dir: str = str(RUNTIME_DIR / "logs")
     log_max_bytes: int = 5_000_000
     log_backup_count: int = 5
     data_dir: str = str(DATA_DIR)
@@ -104,7 +121,7 @@ class Settings(BaseSettings):
     counting_min_displacement: float = 0.015
 
     # --- reports -------------------------------------------------------
-    report_output_dir: str = str(BASE_DIR / "reports")
+    report_output_dir: str = str(RUNTIME_DIR / "reports")
 
     @field_validator("backend", mode="before")
     @classmethod
