@@ -25,7 +25,8 @@ node_modules/
 .ruff_cache/
 .freepi/
 offline/wheelhouse/
-web-ui/dist/index.html
-web-ui/dist/assets/index-BinLWP_S.css
-web-ui/dist/assets/index-wlKi6gjN.js
-web-ui/dist/index.html
+web-ui/dist/*
+# web-ui/dist/index.html
+# web-ui/dist/assets/index-BinLWP_S.css
+# web-ui/dist/assets/index-wlKi6gjN.js
+
