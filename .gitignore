@@ -24,3 +24,4 @@ node_modules/
 # local build / cache artefacts
 .ruff_cache/
 web-ui/dist/
+.freepi/

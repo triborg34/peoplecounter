@@ -6,7 +6,6 @@ It is skipped unless the sample data has been generated:
 """
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pytest
@@ -41,9 +40,9 @@ def read_frames(path: Path, limit: int = 40):
     return frames
 
 
-def test_real_model_detects_and_counts_a_person_crossing_the_line():
-    settings_env = os.environ.get("PCC_MODEL_NAME")
-    os.environ["PCC_MODEL_NAME"] = str(MODEL)
+def test_real_model_detects_and_counts_a_person_crossing_the_line(monkeypatch):
+    # monkeypatch: the variable must not leak into the rest of the session
+    monkeypatch.setenv("PCC_MODEL_NAME", str(MODEL))
     from app.config import get_settings
 
     get_settings.cache_clear()
@@ -86,6 +85,3 @@ def test_real_model_detects_and_counts_a_person_crossing_the_line():
     assert len(events) == 1, "the person must cross the line exactly once"
     assert events[0].direction in ("IN", "OUT")
     assert counter.camera_summary(1)["total"] == 1
-
-    if settings_env is not None:
-        os.environ["PCC_MODEL_NAME"] = settings_env
