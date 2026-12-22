@@ -18,11 +18,12 @@ on a CUDA host, otherwise OpenVINO, otherwise ONNX, otherwise plain ``.pt``.
 from __future__ import annotations
 
 import logging
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from ..config import BACKENDS, Settings
+from ..config import BACKENDS, BASE_DIR, Settings
 
 log = logging.getLogger(__name__)
 
@@ -67,18 +68,30 @@ class ModelTarget:
 # ---------------------------------------------------------------------------
 # files on disk
 # ---------------------------------------------------------------------------
+def is_frozen() -> bool:
+    """True inside a PyInstaller build (the bundle holds a read-only copy)."""
+    return bool(getattr(sys, "frozen", False)) or hasattr(sys, "_MEIPASS")
+
+
 def model_folder(settings: Settings) -> Path:
     return Path(settings.data_dir) / "models"
 
 
 def weights_path(settings: Settings) -> Path:
-    """The ``.pt`` file the exported artifacts sit next to."""
+    """The ``.pt`` file the exported artifacts sit next to.
+
+    The writable ``data/models`` folder wins; a packaged build falls back to the
+    copy that ships inside the bundle.
+    """
     name = Path(settings.model_name)
     if name.exists():
         return name
     folder = model_folder(settings)
     candidate = folder / name.name
-    return candidate if candidate.exists() else candidate
+    if candidate.exists() or not is_frozen():
+        return candidate
+    bundled = BASE_DIR / "data" / "models" / name.name
+    return bundled if bundled.exists() else candidate
 
 
 def base_stem(weights: Path) -> str:

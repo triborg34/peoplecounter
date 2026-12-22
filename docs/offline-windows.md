@@ -121,6 +121,33 @@ run_windows.bat
 
 ---
 
+## ۵-۱. ساخت فایل اجرایی (exe) برای ماشین آفلاین
+
+اگر نمی‌خواهی پایتون روی ماشین مقصد نصب باشد، روی همان ماشین متصل:
+
+```bat
+build_windows.bat              :: پوشه‌ای: dist\PeopleCounter\
+build_windows_onefile.bat      :: تک‌فایل: dist\PeopleCounter.exe
+```
+
+یا دستی:
+
+```bat
+npm --prefix web-ui ci && npm --prefix web-ui run build
+.venv\Scripts\pip install pyinstaller
+.venv\Scripts\pyinstaller build_exe.spec          :: یا build_exe_onefile.spec
+```
+
+خروجی `dist\PeopleCounter\` را کپی کن؛ همین یک پوشه کافی است:
+
+- `PeopleCounter.exe` با دوبار کلیک → پنجره‌ی لانچر (پورت/میزبان/موتور) و سرور
+  **داخل همان فرآیند** اجرا می‌شود (پس نه پایتون لازم است نه `.venv`).
+- `PeopleCounter.exe --port 8080 --no-web` → حالت بدون پنجره (سرویس/اسکریپت).
+- `data\`، `logs\`، `reports\` و `.env` **کنار exe** ساخته می‌شوند. اگر وزن مدل هنگام
+  بیلد در `data\models` بوده باشد، اولین اجرا خودکار آن را کنار exe کپی می‌کند؛
+  وگرنه دستی در `dist\PeopleCounter\data\models\` بگذارش.
+- رابط وب و فونت فارسی داخل بسته هستند؛ هیچ دانلودی لازم نیست.
+
 ## ۶. عیب‌یابی
 
 | نشانه | کار |

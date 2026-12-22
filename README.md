@@ -547,16 +547,35 @@ posted as `{"event": "count", "data": {...}}`.
 
 ## Building a standalone executable
 
-```bash
-pip install pyinstaller
-npm --prefix web-ui ci && npm --prefix web-ui run build   # optional: bundle the UI
-pyinstaller build_exe.spec
+One click on Windows (builds the UI, embeds the weights, runs PyInstaller):
+
+```bat
+build_windows.bat            :: dist\PeopleCounter\  (folder, fast start)
+build_windows_onefile.bat    :: dist\PeopleCounter.exe (single portable file)
 ```
 
-The result is `dist/PeopleCounter/PeopleCounter.exe` - a console app that serves
-the API (and the bundled web UI when `web-ui/dist` was built first). Build it on
-Windows: PyInstaller does not cross compile. Model weights are not bundled, so
-the build stays small.
+Or by hand:
+
+```bash
+pip install pyinstaller
+npm --prefix web-ui ci && npm --prefix web-ui run build   # the UI is committed, run this after editing it
+pyinstaller build_exe.spec            # folder build
+pyinstaller build_exe_onefile.spec    # single file build
+```
+
+The result is `dist/PeopleCounter/PeopleCounter.exe` - the **graphical launcher
+and the server in one file tree**:
+
+* double click -> the launcher window (port / host / engine, live log) and the
+  server runs inside the same process, so no Python has to be installed,
+* `PeopleCounter.exe --port 8080 --no-web` -> behaves like the headless server,
+* the bundled folder already contains the web UI build and the Persian font;
+  `data/models/yolov8n.pt` is bundled too when it exists at build time,
+* `data/`, `logs/`, `reports/` and `.env` live **next to the executable** (a
+  frozen build otherwise writes into its temporary unpack folder).
+
+Build it on Windows: PyInstaller does not cross compile. If no weights were
+bundled, drop them into `dist/PeopleCounter/data/models/` afterwards.
 
 ---
 
@@ -612,6 +631,9 @@ tools/           export_model, check_offline, launcher_core, api_smoke, compile_
 offline/         prepare_windows.bat (on a connected PC) + install_windows.bat
 run_windows.bat  Windows launcher (double click)
 run_windows.pyw  the graphical launcher window (Tk, port + engine picker)
+build_windows.bat          build dist\PeopleCounter (folder)
+build_windows_onefile.bat  build dist\PeopleCounter.exe (single file)
+build_exe.spec / build_exe_onefile.spec   the PyInstaller recipes
 docs/            refactor notes, run guide, offline-windows guide
 .env.example
 requirements.txt

@@ -6,6 +6,7 @@ the application code, a missing offline audit, and the launcher plumbing.
 """
 from __future__ import annotations
 
+import os
 import re
 import socket
 import sys
@@ -164,3 +165,105 @@ def test_server_process_streams_output_and_stops(monkeypatch):
     assert isinstance(server.stop(timeout=10), int)
     assert lines[:2] == ["hello", "world"]
     assert server.running is False
+
+
+# --- frozen executable mode -------------------------------------------------
+def test_is_frozen_detects_pyinstaller(monkeypatch):
+    assert core.is_frozen() is False
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert core.is_frozen() is True
+
+
+def test_runtime_root_is_next_to_the_executable_when_frozen(tmp_path, monkeypatch):
+    fake_exe = tmp_path / "PeopleCounter.exe"
+    fake_exe.write_text("")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(fake_exe))
+    assert core.runtime_root(tmp_path) == tmp_path
+
+
+def test_prepare_environment_points_data_next_to_the_executable(tmp_path, monkeypatch):
+    fake_exe = tmp_path / "PeopleCounter.exe"
+    fake_exe.write_text("")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(fake_exe))
+    for name in ("PCC_DATA_DIR", "PCC_LOG_DIR", "PCC_REPORT_OUTPUT_DIR", "PCC_BACKEND", "PCC_OFFLINE_MODE"):
+        monkeypatch.delenv(name, raising=False)
+    env = core.prepare_environment("openvino", tmp_path)
+    assert env["PCC_DATA_DIR"] == str(tmp_path / "data")
+    assert env["PCC_LOG_DIR"] == str(tmp_path / "logs")
+    assert env["PCC_REPORT_OUTPUT_DIR"] == str(tmp_path / "reports")
+    assert env["PCC_BACKEND"] == "openvino"
+
+
+def test_ui_built_uses_the_bundle_when_frozen(tmp_path, monkeypatch):
+    bundle = tmp_path / "bundle"
+    (bundle / "web-ui" / "dist").mkdir(parents=True)
+    (bundle / "web-ui" / "dist" / "index.html").write_text("<html></html>")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(bundle), raising=False)
+    assert core.ui_built(tmp_path) is True
+
+
+def test_create_runner_picks_the_embedded_server_when_frozen(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    runner = core.create_runner(Path("py"), "127.0.0.1", 8199, "auto")
+    assert isinstance(runner, core.EmbeddedServer)
+    assert runner.base_url == "http://127.0.0.1:8199"
+
+
+def test_create_runner_picks_a_subprocess_in_source_mode(tmp_path):
+    runner = core.create_runner(Path(sys.executable), "127.0.0.1", 8199, "auto", base=tmp_path)
+    assert isinstance(runner, core.ServerProcess)
+
+
+@pytest.mark.slow
+def test_embedded_server_serves_health_in_process():
+    """The frozen executable path: uvicorn inside this very process."""
+    import json
+    import urllib.request
+
+    saved = dict(os.environ)
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+
+    lines: list[str] = []
+    server = core.EmbeddedServer(host="127.0.0.1", port=port, backend="auto", on_line=lines.append)
+    try:
+        server.start()
+        health = core.wait_for_health(f"http://127.0.0.1:{port}", timeout=120)
+        assert health is not None, "\n".join(lines[-20:])
+        assert health["status"] == "ok"
+        assert health["offline_mode"] is True
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=5) as response:
+            assert json.loads(response.read())["status"] == "ok"
+        assert server.running is True
+    finally:
+        server.stop()
+        os.environ.clear()
+        os.environ.update(saved)
+    assert server.running is False
+
+
+def test_seed_runtime_data_copies_the_bundled_models(tmp_path, monkeypatch):
+    bundle = tmp_path / "bundle"
+    models = bundle / "data" / "models"
+    (models / "yolov8n_openvino_model").mkdir(parents=True)
+    (models / "yolov8n.pt").write_bytes(b"weights")
+    (models / "yolov8n_openvino_model" / "yolov8n.xml").write_text("<net/>")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(bundle), raising=False)
+
+    root = tmp_path / "app"
+    root.mkdir()
+    copied = core.seed_runtime_data(root)
+    assert sorted(copied) == ["yolov8n.pt", "yolov8n_openvino_model"]
+    assert (root / "data" / "models" / "yolov8n.pt").read_bytes() == b"weights"
+    assert (root / "data" / "models" / "yolov8n_openvino_model" / "yolov8n.xml").is_file()
+    # a second start must not overwrite a model the user replaced
+    assert core.seed_runtime_data(root) == []
+
+
+def test_seed_runtime_data_does_nothing_in_source_mode(tmp_path):
+    assert core.seed_runtime_data(tmp_path) == []

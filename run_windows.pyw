@@ -1,8 +1,16 @@
-"""People Counter - graphical launcher (Windows, and anywhere else with Tk).
+"""People Counter - graphical launcher and the entry point of the .exe.
 
-Run it with ``run_windows.bat`` on Windows (no console window) or
-``python run_windows.pyw``. Pick a port and press Start; everything is served
-from local files, so no internet is needed.
+Two ways to use it:
+
+* from the source folder: ``run_windows.bat`` (or ``python run_windows.pyw``)
+  starts the server as a child process of the project venv,
+* as a packaged executable (``pyinstaller build_exe.spec``): the same window is
+  the program itself and runs the server in-process, because a frozen build has
+  no separate python to spawn. ``PeopleCounter.exe --port 8080 --no-web`` skips
+  the window and behaves like the headless server.
+
+Pick a port and press Start; everything is served from local files, so no
+internet is needed.
 
 The window is intentionally in English: Tk has no right-to-left text support,
 so Persian labels would be rendered in reverse. The web UI (opened in the
@@ -50,7 +58,7 @@ class LauncherApp:
         # main thread drains them (Tk is not thread safe)
         self.events: queue.Queue = queue.Queue()
 
-        root.title("People Counter - Launcher")
+        root.title("People Counter")
         root.minsize(760, 480)
         root.protocol("WM_DELETE_WINDOW", self.on_close)
 
@@ -64,11 +72,16 @@ class LauncherApp:
         self._refresh_url()
         self.root.after(100, self._drain_events)
         self._apply_status("idle", "Ready - choose a port and press Start")
-        self.log("python: " + str(core.project_python()))
-        if not core.venv_exists():
-            self.log("note: .venv not found, using the interpreter that started this window")
+        if core.is_frozen():
+            self.log("mode: packaged executable (server runs inside this program)")
+            self.log("data folder: " + str(core.runtime_root() / "data"))
+        else:
+            self.log("mode: source folder")
+            self.log("python: " + str(core.project_python()))
+            if not core.venv_exists():
+                self.log("note: .venv not found, using the interpreter that started this window")
         if not core.ui_built():
-            self.log("warning: web-ui/dist is not built, the web interface will not be served")
+            self.log("warning: the web UI build was not found, the interface will not be served")
 
     # -- widgets ---------------------------------------------------------
     def _build_widgets(self) -> None:
@@ -226,7 +239,8 @@ class LauncherApp:
         self.set_status("starting", "Checking the dependencies ...")
         self.log("- checking the python dependencies ...")
         self.root.update_idletasks()
-        missing = core.missing_runtime_modules(python)
+        # a frozen build ships its own interpreter and packages
+        missing = [] if core.is_frozen() else core.missing_runtime_modules(python)
         if missing:
             self.set_status("error", "Dependencies are missing")
             self.log("missing packages: " + ", ".join(missing))
@@ -248,7 +262,7 @@ class LauncherApp:
                 return
 
         self.stopping.clear()
-        self.server = core.ServerProcess(
+        self.server = core.create_runner(
             python=python,
             host=host,
             port=port,
@@ -362,6 +376,18 @@ class LauncherApp:
 
 
 def main() -> int:
+    if core.is_frozen():
+        # .env, data/, logs/ and reports/ live next to the executable
+        import os
+
+        os.chdir(core.runtime_root())
+        core.prepare_environment(os.environ.get("PCC_BACKEND", "auto"))
+    # `PeopleCounter.exe --port 8080 --no-web` = headless server, no window
+    if len(sys.argv) > 1:
+        from app.server import main as server_main
+
+        server_main()
+        return 0
     try:
         root = tk.Tk()
     except tk.TclError as exc:  # no display / broken Tk

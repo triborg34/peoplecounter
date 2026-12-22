@@ -10,7 +10,9 @@ Everything here is plain Python (no Tk), so it can be tested anywhere:
 from __future__ import annotations
 
 import json
+import logging
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -63,6 +65,74 @@ def venv_exists(base: Path = BASE_DIR) -> bool:
     return (base / ".venv").is_dir()
 
 
+# ---------------------------------------------------------------------------
+# frozen (PyInstaller) support
+# ---------------------------------------------------------------------------
+def is_frozen() -> bool:
+    """True inside a PyInstaller executable."""
+    return bool(getattr(sys, "frozen", False)) or hasattr(sys, "_MEIPASS")
+
+
+def runtime_root(base: Path = BASE_DIR) -> Path:
+    """Folder that may be written to: next to the .exe when frozen.
+
+    A frozen app unpacks itself into a temporary directory (``sys._MEIPASS``),
+    so the database, the logs and the model files must live beside the
+    executable, otherwise they would disappear on the next start.
+    """
+    if is_frozen():
+        return Path(sys.executable).resolve().parent
+    return base
+
+
+def bundle_root(base: Path = BASE_DIR) -> Path:
+    """Where the read-only bundled files sit (web UI, default model)."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    return Path(meipass) if meipass else base
+
+
+def seed_runtime_data(root: Optional[Path] = None) -> List[str]:
+    """Copy the bundled model files next to the executable on the first start.
+
+    A frozen build keeps its read-only files inside the unpack folder, but the
+    detector reads ``data/models`` from the writable data folder. Copying once
+    means the weights are visible (and replaceable) next to the .exe.
+    """
+    root = root or runtime_root()
+    source = bundle_root() / "data" / "models"
+    target = root / "data" / "models"
+    copied: List[str] = []
+    if not is_frozen() or not source.is_dir():
+        return copied
+    target.mkdir(parents=True, exist_ok=True)
+    for item in sorted(source.iterdir()):
+        destination = target / item.name
+        if destination.exists():
+            continue
+        try:
+            if item.is_dir():
+                shutil.copytree(item, destination)
+            else:
+                shutil.copy2(item, destination)
+            copied.append(item.name)
+        except OSError:
+            continue
+    return copied
+
+
+def prepare_environment(backend: str, root: Optional[Path] = None) -> dict:
+    """Put the backend/offline/data settings into os.environ for an in-process run."""
+    root = root or runtime_root()
+    seed_runtime_data(root)
+    env = child_env(backend)
+    if is_frozen():
+        env.setdefault("PCC_DATA_DIR", str(root / "data"))
+        env.setdefault("PCC_LOG_DIR", str(root / "logs"))
+        env.setdefault("PCC_REPORT_OUTPUT_DIR", str(root / "reports"))
+    os.environ.update(env)
+    return env
+
+
 def port_is_free(host: str, port: int) -> bool:
     """True when nothing is listening on host:port."""
     bind_host = "127.0.0.1" if host in ("127.0.0.1", "localhost") else "0.0.0.0"
@@ -107,6 +177,9 @@ def missing_runtime_modules(python: Path, base: Path = BASE_DIR) -> List[str]:
 
 
 def ui_built(base: Path = BASE_DIR) -> bool:
+    """True when a web UI build can be served (bundled build included)."""
+    if is_frozen():
+        return bool((bundle_root(base) / "web-ui" / "dist" / "index.html").is_file())
     return (base / "web-ui" / "dist" / "index.html").is_file()
 
 
@@ -270,3 +343,146 @@ def wait_for_health(
         threading.Event().wait(step)
         waited += step
     return None
+
+
+# ---------------------------------------------------------------------------
+# in-process runner (the frozen .exe has no separate python to spawn)
+# ---------------------------------------------------------------------------
+class GuiLogHandler(logging.Handler):
+    """Forward log records to the launcher window."""
+
+    def __init__(self, on_line: Callable[[str], None]) -> None:
+        super().__init__()
+        self.on_line = on_line
+
+    def emit(self, record: logging.LogRecord) -> None:  # pragma: no cover - trivial
+        try:
+            self.on_line(self.format(record))
+        except Exception:
+            pass
+
+
+class EmbeddedServer:
+    """Runs ``python -m app`` inside this process (the frozen executable).
+
+    Same interface as :class:`ServerProcess`, so the launcher does not care
+    which mode it is in: ``start()`` / ``stop()`` / ``running`` / ``base_url``.
+    """
+
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        backend: str,
+        on_line: Optional[Callable[[str], None]] = None,
+        on_exit: Optional[Callable[[int], None]] = None,
+    ) -> None:
+        self.host = host
+        self.port = int(port)
+        self.backend = backend
+        self.on_line = on_line or (lambda line: None)
+        self.on_exit = on_exit or (lambda code: None)
+        self._server = None
+        self._thread: Optional[threading.Thread] = None
+        self._handler: Optional[GuiLogHandler] = None
+
+    @property
+    def running(self) -> bool:
+        thread_alive = self._thread is not None and self._thread.is_alive()
+        return bool(thread_alive and self._server is not None and self._server.started)
+
+    @property
+    def url_host(self) -> str:
+        return "127.0.0.1" if self.host in ("0.0.0.0", "::") else self.host
+
+    @property
+    def base_url(self) -> str:
+        return f"http://{self.url_host}:{self.port}"
+
+    def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        prepare_environment(self.backend)
+        from app.config import get_settings
+        from app.logging_setup import setup_logging
+        from app.server import create_server_app
+        from app.webui import mount_static_webui
+
+        settings = get_settings()
+        root_logger = setup_logging(
+            settings.log_level, settings.log_dir, settings.log_max_bytes, settings.log_backup_count
+        )
+        self._handler = GuiLogHandler(self.on_line)
+        self._handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s",
+                                                     datefmt="%H:%M:%S"))
+        root_logger.addHandler(self._handler)
+
+        import uvicorn
+
+        app = create_server_app(settings, manage_runtime=True)
+        # run_server() does this too; the embedded path builds the app itself
+        if mount_static_webui(app):
+            self.on_line("serving the bundled web UI build")
+        else:
+            self.on_line("warning: no web UI build found, only the API is served")
+        config = uvicorn.Config(
+            app,
+            host=self.host,
+            port=self.port,
+            log_level=settings.log_level.lower(),
+            lifespan="on",
+            timeout_graceful_shutdown=2.0,
+        )
+        self._server = uvicorn.Server(config)
+        self._thread = threading.Thread(target=self._serve, name="embedded-api", daemon=True)
+        self._thread.start()
+
+    def _serve(self) -> None:
+        code = 0
+        try:
+            assert self._server is not None
+            self._server.run()
+        except Exception as exc:  # pragma: no cover - defensive
+            code = 1
+            self.on_line(f"server crashed: {exc}")
+        finally:
+            self._detach_handler()
+            self.on_exit(code)
+
+    def _detach_handler(self) -> None:
+        if self._handler is not None:
+            logging.getLogger().removeHandler(self._handler)
+            self._handler = None
+
+    def stop(self, timeout: float = 10.0) -> int:
+        server = self._server
+        if server is None:
+            return 0
+        server.should_exit = True
+        if self._thread is not None:
+            self._thread.join(timeout)
+        self._detach_handler()
+        return 0
+
+
+def create_runner(
+    python: Path,
+    host: str,
+    port: int,
+    backend: str,
+    on_line: Optional[Callable[[str], None]] = None,
+    on_exit: Optional[Callable[[int], None]] = None,
+    base: Path = BASE_DIR,
+):
+    """Pick the right runner: embedded inside the .exe, subprocess in source mode."""
+    if is_frozen():
+        return EmbeddedServer(host=host, port=port, backend=backend, on_line=on_line, on_exit=on_exit)
+    return ServerProcess(
+        python=python,
+        host=host,
+        port=port,
+        backend=backend,
+        on_line=on_line,
+        on_exit=on_exit,
+        base=base,
+    )

@@ -496,15 +496,29 @@ nssm start PeopleCounter
 
 ## ۱۹. ساخت فایل اجرایی (اختیاری)
 
+روی ویندوز ساده‌ترین راه، دوبار کلیک روی یکی از این دو فایل است:
+
+- `build_windows.bat` → `dist\PeopleCounter\` (پوشه، اجرای سریع‌تر)
+- `build_windows_onefile.bat` → `dist\PeopleCounter.exe` (یک فایل قابل حمل)
+
+یا دستی:
+
 ```bash
 cd web-ui && npm install && npm run build && cd ..
 pip install pyinstaller
-pyinstaller build_exe.spec
-./dist/PeopleCounter/PeopleCounter --no-web            # Linux / macOS
-dist\PeopleCounter\PeopleCounter.exe --no-web          # Windows
+pyinstaller build_exe.spec            # یا build_exe_onefile.spec
+dist\PeopleCounter\PeopleCounter.exe                    # ویندوز: پنجره‌ی گرافیکی
+dist\PeopleCounter\PeopleCounter.exe --no-web            # ویندوز: بدون پنجره
+./dist/PeopleCounter/PeopleCounter --no-web              # Linux / macOS
 ```
 
-وزن مدل داخل بیلد نیست؛ همان مرحله‌ی ۴ را کنار فایل اجرایی تکرار کن.
+خروجی، همان **لانچر گرافیکی + سرور** است: با دوبار کلیک پنجره باز می‌شود، پورت
+می‌گیرد و سرور را داخل همان فرآیند بالا می‌آورد (روی ماشین هدف نه پایتون لازم است
+نه `.venv`). `data/`، `logs/`، `reports/` و `.env` کنار خودِ فایل اجرایی ساخته
+می‌شوند و بیلد رابط وب + فونت داخل بسته است.
+
+اگر وزن مدل هنگام بیلد در `data/models/yolov8n.pt` باشد، داخل بسته هم می‌رود؛
+وگرنه بعد از بیلد آن را در `dist\PeopleCounter\data\models\` بگذار.
 
 ---
 

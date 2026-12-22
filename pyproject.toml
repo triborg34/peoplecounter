@@ -3,6 +3,7 @@ testpaths = ["tests"]
 python_files = ["test_*.py"]
 addopts = "-q"
 filterwarnings = ["ignore::DeprecationWarning"]
+markers = ["slow: starts a real server, takes a few seconds"]
 
 [tool.ruff]
 line-length = 120
