@@ -14,7 +14,19 @@ interface SystemStatus {
   version: string;
   engine_running: boolean;
   detector_available: boolean;
+  detector_backend?: string;
+  detector_device?: string;
+  detector_model?: string;
+  detector_error?: string;
+  offline_mode?: boolean;
 }
+
+const BACKEND_LABELS: Record<string, string> = {
+  pt: 'PyTorch (.pt)',
+  onnx: 'ONNX Runtime',
+  openvino: 'OpenVINO',
+  engine: 'TensorRT (.engine)',
+};
 
 export function SettingsPage() {
   const { user } = useAuth();
@@ -101,11 +113,32 @@ export function SettingsPage() {
                   value={status.detector_available ? 'بارگذاری شده' : 'در دسترس نیست'}
                   good={status.detector_available}
                 />
+                <StatusRow
+                  icon={Cpu}
+                  label="موتور اجرا"
+                  value={BACKEND_LABELS[status.detector_backend ?? ''] ?? status.detector_backend ?? '—'}
+                  good={status.detector_available}
+                />
+                <StatusRow
+                  icon={Cpu}
+                  label="دستگاه / فایل مدل"
+                  value={[status.detector_device, status.detector_model].filter(Boolean).join(' · ') || '—'}
+                />
+                <StatusRow
+                  icon={Server}
+                  label="حالت آفلاین"
+                  value={status.offline_mode ? 'فعال (بدون دانلود)' : 'غیرفعال'}
+                  good={status.offline_mode}
+                />
               </ul>
             )}
             {!statusError && status && !status.detector_available && (
               <Alert variant="warning" title="مدل تشخیص در دسترس نیست">
-                در اولین اجرا وزن‌های yolov8n.pt دانلود می‌شوند؛ چند لحظه صبر کنید و صفحه را بازخوانی کنید.
+                فایل مدل پیدا نشد. یک بار مدل را بسازید یا کپی کنید (مثلاً{' '}
+                <code className="ltr-nums">python tools/export_model.py --formats openvino</code>) و مقدار{' '}
+                <code className="ltr-nums">PCC_BACKEND</code> را در فایل <code className="ltr-nums">.env</code> تنظیم کنید؛
+                هیچ دانلودی در زمان اجرا انجام نمی‌شود.
+                {status.detector_error ? <span className="mt-1 block text-xs opacity-80 ltr-nums">{status.detector_error}</span> : null}
               </Alert>
             )}
           </CardContent>

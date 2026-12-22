@@ -21,6 +21,7 @@ import { cn, fa, faNumber, faRelativeTime } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/empty-state';
+import { CameraStream } from '@/components/CameraStream';
 import { DashboardStats } from '@/components/ui/dashboard-stats';
 import { Alert } from '@/components/ui/alert';
 import { StatusDot } from '@/components/AppShell';
@@ -85,6 +86,22 @@ export function DashboardPage() {
     const id = window.setInterval(refreshStats, 4000);
     return () => window.clearInterval(id);
   }, [refreshStats]);
+
+  // Camera statuses change on their own (a camera that was still connecting
+  // when the page opened). Without this poll the tiles kept the status they
+  // had at mount and only lit up after a page reload.
+  const refreshCameras = useCallback(async () => {
+    try {
+      setCameras((await api.getCameras({ size: 100 })).items);
+    } catch {
+      /* keep the previous list instead of blanking the grid */
+    }
+  }, []);
+
+  useEffect(() => {
+    const id = window.setInterval(refreshCameras, 5000);
+    return () => window.clearInterval(id);
+  }, [refreshCameras]);
 
   useEffect(() => {
     if (eventTick > 0) refreshStats();
@@ -285,18 +302,7 @@ function CameraTile({
         onClick={onToggleEnlarge}
         title={isEnlarged ? 'برای کوچک‌نمایی کلیک کنید' : 'برای بزرگ‌نمایی کلیک کنید'}
       >
-        {isOnline ? (
-          <img
-            src={api.getCameraStreamUrl(camera.id)}
-            alt={`تصویر زنده ${camera.name}`}
-            className="size-full object-cover"
-            loading="lazy"
-          />
-        ) : (
-          <div className="flex size-full items-center justify-center text-muted-foreground/60">
-            <Video className="size-8" strokeWidth={1.5} />
-          </div>
-        )}
+        <CameraStream cameraId={camera.id} name={camera.name} online={isOnline} />
         <div className="absolute top-2 start-2 flex items-center gap-1.5">
           <span className="rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-sm">
             {isOnline ? 'زنده' : 'آفلاین'}
