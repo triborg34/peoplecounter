@@ -69,6 +69,7 @@ class LauncherApp:
         self.host_var = tk.StringVar(value=str(self.settings.get("host", "127.0.0.1")))
         self.backend_var = tk.StringVar(value=str(self.settings.get("backend", "auto")))
         self.browser_var = tk.BooleanVar(value=bool(self.settings.get("open_browser", True)))
+        self.auto_start_var = tk.BooleanVar(value=bool(self.settings.get("auto_start", False)))
         self.status_var = tk.StringVar(value="Ready")
 
         self._build_widgets()
@@ -116,12 +117,15 @@ class LauncherApp:
         ttk.Checkbutton(form, text="Open the browser when the server is ready", variable=self.browser_var).grid(
             row=1, column=0, columnspan=6, sticky="w", pady=(8, 0)
         )
+        ttk.Checkbutton(
+            form, text="Start the server automatically when this window opens", variable=self.auto_start_var
+        ).grid(row=2, column=0, columnspan=6, sticky="w", pady=(4, 0))
 
-        ttk.Label(form, text="Server file").grid(row=2, column=0, sticky="w", pady=(8, 0))
+        ttk.Label(form, text="Server file").grid(row=3, column=0, sticky="w", pady=(10, 0))
         self.server_label = ttk.Label(form, text="-", foreground="#2563eb")
-        self.server_label.grid(row=2, column=1, columnspan=4, sticky="w", pady=(8, 0))
+        self.server_label.grid(row=3, column=1, columnspan=4, sticky="w", pady=(10, 0))
         ttk.Button(form, text="Browse ...", command=self.choose_server_exe).grid(
-            row=2, column=5, sticky="e", pady=(8, 0)
+            row=3, column=5, sticky="e", pady=(10, 0)
         )
 
         buttons = ttk.Frame(outer)
@@ -130,6 +134,7 @@ class LauncherApp:
         self.start_button.pack(side="left")
         self.stop_button = ttk.Button(buttons, text="Stop  (Esc)", command=self.stop, state="disabled")
         self.stop_button.pack(side="left", padx=6)
+        ttk.Button(buttons, text="Save settings", command=self.save_settings).pack(side="left", padx=6)
         ttk.Button(buttons, text="Offline check", command=self.run_offline_check).pack(side="left", padx=6)
         ttk.Button(buttons, text="Open in browser", command=self.open_browser).pack(side="left")
 
@@ -162,7 +167,10 @@ class LauncherApp:
 
         self._refresh_server_label()
         self.port_entry.focus_set()
-        self.root.bind("<F5>", lambda _event: self.start())
+        if self.auto_start_var.get():
+            self.log("- auto start is enabled, starting the server ...")
+            self.root.after(600, lambda: self.start(auto=True))
+        self.root.bind("<F5>", lambda _event: self.start())  # noqa: E731
         self.root.bind("<Escape>", lambda _event: self.stop())
 
     # -- helpers ---------------------------------------------------------
@@ -251,15 +259,42 @@ class LauncherApp:
         return port
 
     def _save_settings(self, port: int) -> None:
-        self.settings.update(
-            port=port,
-            host=self.host_var.get(),
-            backend=self.backend_var.get(),
-            open_browser=bool(self.browser_var.get()),
-        )
+        self.settings = self.collect_settings()
+        self.settings["port"] = port
         if self.server_exe is not None:
             self.settings["server_exe"] = str(self.server_exe)
         core.save_settings(self.settings)
+
+    def collect_settings(self) -> dict:
+        """Current values of every field in the window."""
+        settings = dict(self.settings)
+        try:
+            settings["port"] = int(self.port_var.get().strip())
+        except ValueError:
+            settings["port"] = self.settings.get("port", 8000)
+        settings.update(
+            host=self.host_var.get() or "127.0.0.1",
+            backend=self.backend_var.get() or "auto",
+            open_browser=bool(self.browser_var.get()),
+            auto_start=bool(self.auto_start_var.get()),
+            server_exe=str(self.server_exe) if self.server_exe is not None else "",
+        )
+        return settings
+
+    def save_settings(self) -> None:
+        """Save the window state so the next start uses it."""
+        self.settings = self.collect_settings()
+        core.save_settings(self.settings)
+        path = core.settings_path()
+        self.log(f"- settings saved to {path}")
+        parts = [
+            f"port {self.settings['port']}",
+            f"host {self.settings['host']}",
+            f"engine {self.settings['backend']}",
+            "auto start on" if self.settings["auto_start"] else "auto start off",
+            "browser on open" if self.settings["open_browser"] else "browser manual",
+        ]
+        self._apply_status("idle", "Settings saved - " + ", ".join(parts))
 
     @staticmethod
     def _has_bundled_app() -> bool:
@@ -272,7 +307,14 @@ class LauncherApp:
             return False
 
     # -- run -------------------------------------------------------------
-    def start(self) -> None:
+    def _warn(self, auto: bool, title: str, message: str) -> None:
+        """A dialog for a click, a log line for the automatic start."""
+        if auto:
+            self.log("! " + message.replace("\n", " "))
+        else:
+            messagebox.showerror(title, message)
+
+    def start(self, auto: bool = False) -> None:
         if self.server is not None and self.server.running:
             return
         port = self._port()
@@ -281,13 +323,16 @@ class LauncherApp:
         host = self.host_var.get() or "127.0.0.1"
 
         if not core.port_is_free(host, port):
-            messagebox.showerror("Port in use", f"Port {port} is already used. Pick another one.")
+            self.set_status("error", f"Port {port} is already used")
+            self._warn(auto, "Port in use", f"Port {port} is already used. Pick another one.")
             return
 
         embedded = self.server_exe is None and core.is_frozen() and self._has_bundled_app()
-        if self.server_exe is None and not embedded:
+        source_mode = self.server_exe is None and not core.is_frozen()
+        if self.server_exe is None and not embedded and not source_mode:
             self.set_status("error", "The server executable was not found")
-            messagebox.showerror(
+            self._warn(
+                auto,
                 "PeopleCounter.exe not found",
                 "Put PeopleCounter.exe (and its _internal folder) next to this launcher,\n"
                 "or use Browse... to select it.\n\nBuild it with build_windows.bat on a "
@@ -305,7 +350,8 @@ class LauncherApp:
         if missing:
             self.set_status("error", "Dependencies are missing")
             self.log("missing packages: " + ", ".join(missing))
-            messagebox.showerror(
+            self._warn(
+                auto,
                 "Dependencies are missing",
                 "These packages could not be imported:\n\n  "
                 + "\n  ".join(missing)
@@ -314,7 +360,8 @@ class LauncherApp:
             )
             return
         if not skip_probe and not core.ui_built():
-            if not messagebox.askyesno(
+            self.log("warning: web-ui/dist was not found, only the API is served")
+            if not auto and not messagebox.askyesno(
                 "Web UI not built",
                 "web-ui/dist was not found. The API and /docs will work but the web UI "
                 "will not be served.\n\nContinue anyway?",
@@ -337,7 +384,7 @@ class LauncherApp:
         except OSError as exc:
             self.set_status("error", "Could not start")
             self.log("start failed: " + str(exc))
-            messagebox.showerror("Could not start", str(exc))
+            self._warn(auto, "Could not start", str(exc))
             return
 
         self._save_settings(port)

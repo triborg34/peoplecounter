@@ -365,3 +365,22 @@ def test_runtime_dir_is_next_to_the_frozen_executable(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "executable", str(fake_exe))
     assert config.runtime_dir() == tmp_path
+
+
+def test_launcher_defaults_include_auto_start_and_saved_server():
+    settings = core.load_settings(Path("/nonexistent/launcher.json"))
+    assert settings["auto_start"] is False
+    assert settings["server_exe"] == ""
+
+
+def test_launcher_settings_keep_auto_start(tmp_path):
+    path = tmp_path / "launcher.json"
+    core.save_settings(
+        {"port": 8081, "host": "127.0.0.1", "backend": "auto", "open_browser": False,
+         "auto_start": True, "server_exe": "C:/app/PeopleCounter.exe"},
+        path,
+    )
+    loaded = core.load_settings(path)
+    assert loaded["auto_start"] is True
+    assert loaded["server_exe"] == "C:/app/PeopleCounter.exe"
+    assert loaded["port"] == 8081

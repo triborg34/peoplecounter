@@ -571,9 +571,11 @@ pyinstaller launcher_exe.spec         # the launcher -> dist/PeopleCounterLaunch
 ```
 
 The launcher looks for `PeopleCounter.exe` next to itself, in `PeopleCounter/`
-or in `server/`; *Browse...* lets you point elsewhere (the choice is saved in
-`data/launcher.json`). Copy the `dist\PeopleCounter` folder (launcher included)
-to the target PC and double click the launcher.
+or in `server/`; *Browse...* lets you point elsewhere. It remembers everything
+in `data/launcher.json` - *Save settings* stores port, host, engine, the browser
+switch, the exe path and **auto start** (start the server as soon as the window
+opens). Copy the `dist\PeopleCounter` folder (launcher included) to the target PC
+and double click the launcher.
 
 Without a launcher the server is still usable directly:
 `PeopleCounter.exe --host 0.0.0.0 --port 8080 --no-web`.

@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Callable, List, Optional
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+#: source-mode default; frozen builds resolve it next to the executable
 SETTINGS_FILE = BASE_DIR / "data" / "launcher.json"
 DIST_INDEX = BASE_DIR / "web-ui" / "dist" / "index.html"
 
@@ -42,6 +43,8 @@ DEFAULTS = {
     "host": "127.0.0.1",
     "backend": "auto",
     "open_browser": True,
+    "auto_start": False,
+    "server_exe": "",
 }
 
 
@@ -236,7 +239,13 @@ def child_env(backend: str, base_env: Optional[dict] = None) -> dict:
 # ---------------------------------------------------------------------------
 # settings
 # ---------------------------------------------------------------------------
-def load_settings(path: Path = SETTINGS_FILE) -> dict:
+def settings_path(base: Optional[Path] = None) -> Path:
+    """Where the launcher keeps its profile (next to the exe when frozen)."""
+    return (Path(base) if base is not None else runtime_root()) / "data" / "launcher.json"
+
+
+def load_settings(path: Optional[Path] = None) -> dict:
+    path = Path(path) if path is not None else settings_path()
     settings = dict(DEFAULTS)
     try:
         settings.update(json.loads(path.read_text(encoding="utf-8")))
@@ -245,7 +254,8 @@ def load_settings(path: Path = SETTINGS_FILE) -> dict:
     return settings
 
 
-def save_settings(settings: dict, path: Path = SETTINGS_FILE) -> None:
+def save_settings(settings: dict, path: Optional[Path] = None) -> None:
+    path = Path(path) if path is not None else settings_path()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8")
