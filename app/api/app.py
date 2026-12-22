@@ -77,11 +77,18 @@ def create_app(runtime: Optional[EngineRuntime] = None, settings: Optional[Setti
     @app.get("/health", tags=["system"])
     def health(request: Request) -> dict:
         engine_runtime = getattr(request.app.state, "runtime", None)
+        detector = getattr(engine_runtime, "detector", None) if engine_runtime else None
+        stats = detector.stats if detector is not None else {}
         return {
             "status": "ok",
             "version": __version__,
             "engine_running": bool(engine_runtime and engine_runtime.started),
-            "detector_available": bool(engine_runtime and engine_runtime.detector.available),
+            "detector_available": bool(detector and detector.available),
+            "detector_backend": stats.get("backend", ""),
+            "detector_device": stats.get("device", ""),
+            "detector_model": stats.get("model", ""),
+            "detector_error": stats.get("error", ""),
+            "offline_mode": bool(get_settings().offline_mode),
         }
 
     @app.get(f"{API_PREFIX}/system/hardware", tags=["system"])

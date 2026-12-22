@@ -12,6 +12,7 @@ working.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from pathlib import Path
 from typing import Any, List, Optional, Sequence
@@ -19,17 +20,24 @@ from typing import Any, List, Optional, Sequence
 import numpy as np
 
 from ..config import Settings, get_settings
+from .model_paths import ModelTarget, resolve_target, weights_path
 from .types import Detection
 
 log = logging.getLogger(__name__)
 
 
 class Detector:
-    """Thread safe wrapper around the Ultralytics YOLO model."""
+    """Thread safe wrapper around the Ultralytics YOLO model.
+
+    The runtime (``pt``, ``onnx``, ``openvino`` or ``engine``) is chosen from the
+    settings and always loaded from a local file, see :mod:`.model_paths`.
+    """
 
     def __init__(self, settings: Optional[Settings] = None):
         self.settings = settings or get_settings()
         self.device = self.settings.resolved_device
+        self.backend = (self.settings.backend or "auto").lower()
+        self.target: Optional[ModelTarget] = None
         self.imgsz = int(self.settings.imgsz)
         self.confidence = float(self.settings.confidence)
         self.iou = float(self.settings.iou)
@@ -54,39 +62,61 @@ class Detector:
         with self._lock:
             if self._model is not None:
                 return self._available
-            model_path = self._resolve_model_path()
-            if not model_path.exists():
+            self._apply_offline_env()
+            target = resolve_target(self.settings)
+            self.target = target
+            self.backend = target.backend
+            self.device = target.device
+            if not target.available or target.path is None:
                 self._available = False
-                self._error = f"Model file not found: {model_path}. Please download manually."
-                log.warning("Model file not found at %s. Detection disabled.", model_path)
+                self._error = target.error or "No detection model available"
+                log.warning("Detection disabled: %s", self._error)
+                if target.note:
+                    log.warning("Backend notes: %s", target.note)
                 return False
             try:
                 from ultralytics import YOLO
 
-                log.info("Loading YOLO model %s on %s", model_path, self.device)
-                model = YOLO(str(model_path))
-                try:
-                    model.fuse()
-                except Exception:  # pragma: no cover - optional optimisation
-                    pass
+                log.info(
+                    "Loading YOLO model %s (backend=%s, device=%s, requested=%s)",
+                    target.path,
+                    target.backend,
+                    target.device,
+                    target.requested,
+                )
+                if target.note:
+                    log.warning("Backend fallback: %s", target.note)
+                model = YOLO(str(target.path))
+                if target.backend == "pt":
+                    try:
+                        model.fuse()
+                    except Exception:  # pragma: no cover - optional optimisation
+                        pass
                 self._model = model
                 self._available = True
                 self._error = ""
-                log.info("YOLO model ready (device=%s, imgsz=%d)", self.device, self.imgsz)
+                log.info(
+                    "YOLO model ready (backend=%s, device=%s, imgsz=%d)",
+                    target.backend,
+                    target.device,
+                    self.imgsz,
+                )
             except Exception as exc:
                 self._available = False
                 self._error = str(exc)
-                log.error("Failed to load detection model: %s", exc)
+                log.error("Failed to load detection model (%s): %s", target.backend, exc)
             return self._available
 
+    def _apply_offline_env(self) -> None:
+        """Keep Ultralytics off the network: no weight downloads, no pip installs."""
+        if not self.settings.offline_mode:
+            return
+        os.environ["YOLO_OFFLINE"] = "true"
+        os.environ["YOLO_AUTOINSTALL"] = "false"
+
     def _resolve_model_path(self) -> Path:
-        name = self.settings.model_name
-        candidate = Path(name)
-        if candidate.exists():
-            return candidate
-        models_dir = Path(self.settings.data_dir) / "models"
-        models_dir.mkdir(parents=True, exist_ok=True)
-        return models_dir / Path(name).name
+        """Source weights (``.pt``) the backend artifacts are derived from."""
+        return weights_path(self.settings)
 
     # -- inference ------------------------------------------------------
     def detect(self, frames: Sequence[np.ndarray]) -> List[List[Detection]]:
@@ -177,9 +207,13 @@ class Detector:
 
     @property
     def stats(self) -> dict:
-        return {
+        info = {
             "available": self._available,
             "frames": self._frames_seen,
+            "backend": self.backend,
             "device": self.device,
             "error": self._error,
         }
+        if self.target is not None:
+            info.update(self.target.describe())
+        return info

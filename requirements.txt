@@ -11,6 +11,11 @@ python-dotenv>=1.0
 torch>=2.2
 ultralytics>=8.3.0
 
+# Inference backends - install only the one you select with PCC_BACKEND:
+#   onnx      onnxruntime>=1.17        (onnxruntime-gpu for CUDA)
+#   openvino  openvino>=2024.0         (Intel CPU / iGPU / NPU)
+#   engine    tensorrt onnx onnxsim    (NVIDIA GPU, see tools/export_model.py)
+
 # API
 fastapi>=0.110
 uvicorn[standard]>=0.27

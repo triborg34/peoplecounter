@@ -117,6 +117,54 @@ cd ../..
 نتیجه: `data/models/yolov8n.pt` (حدود ۶ مگابایت). اگر نام دیگری می‌خواهی، در `.env`
 مقدار `PCC_MODEL_NAME` را برابر همان نام بگذار.
 
+> این تنها مرحله‌ای است که به اینترنت نیاز دارد (دانلود وزن‌ها). بعد از آن همه‌چیز
+> آفلاین اجرا می‌شود؛ خود برنامه در زمان اجرا هیچ دانلودی انجام نمی‌دهد
+> (`PCC_OFFLINE_MODE=true`).
+
+### ۴-۱. انتخاب موتور اجرا: pt / onnx / openvino / engine
+
+همه‌ی این‌ها از فایل‌های محلی خوانده می‌شوند و کد تغییری نمی‌خواهد:
+
+| `PCC_BACKEND` | فایل موردنیاز | روی چه چیزی اجرا می‌شود |
+| ------------- | ------------- | ------------------------ |
+| `pt` | `data/models/yolov8n.pt` | CPU یا CUDA |
+| `onnx` | `data/models/yolov8n.onnx` | CPU یا CUDA (`onnxruntime-gpu`) |
+| `openvino` | `data/models/yolov8n_openvino_model/` | CPU / iGPU / NPU اینتل |
+| `engine` | `data/models/yolov8n.engine` | فقط GPU انویدیا (TensorRT) |
+| `auto` | اولین فایلی که موجود باشد | با GPU → TensorRT، وگرنه OpenVINO، وگرنه ONNX، وگرنه `.pt` |
+
+**یک‌بار تبدیل کن** (اسکریپت خودش تشخیص می‌دهد GPU هست یا نه و بقیه را با پیام
+روشن رد می‌کند):
+
+```bash
+python tools/export_model.py --formats openvino,onnx          # مناسب CPU
+python tools/export_model.py --formats openvino --half        # FP16
+python tools/export_model.py --formats engine --device 0      # GPU انویدیا
+python tools/export_model.py --dry-run                        # فقط نمایش برنامه
+```
+
+**وابستگی موتور انتخابی را نصب کن** (فقط همان یکی):
+
+```bash
+pip install onnxruntime            # برای onnx  (GPU: onnxruntime-gpu)
+pip install openvino               # برای openvino
+pip install tensorrt onnx onnxsim  # برای engine
+```
+
+**در `.env` انتخاب کن** (خروجی اسکریپت همین خط‌ها را چاپ می‌کند):
+
+```env
+PCC_BACKEND=openvino
+PCC_BACKEND_MODEL=            # خالی = از روی PCC_MODEL_NAME در data/models پیدا می‌شود
+PCC_OPENVINO_DEVICE=cpu       # cpu | intel:gpu | intel:npu | auto
+PCC_OFFLINE_MODE=true         # بدون دانلود وزن و بدون pip نصب‌کردن در زمان اجرا
+```
+
+انتخاب درست را از `GET /health` ببین (`detector_backend`، `detector_device`،
+`detector_model`، `offline_mode`) یا از صفحه‌ی **تنظیمات** در رابط وب.
+اگر فایل موتور انتخابی نباشد، به `.pt` برمی‌گردد (یا با پیام گویا غیرفعال
+می‌ماند) و برنامه کرش نمی‌کند.
+
 ## ۵. (اختیاری) ویدیوی نمونه برای تست بدون دوربین
 
 ```bash

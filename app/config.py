@@ -8,13 +8,22 @@ from __future__ import annotations
 import json
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, List
+from typing import Annotated, Any, List
 
 from pydantic import Field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+#: Comma separated lists in .env (``PCC_CORS_ORIGINS=a,b``) are parsed by the
+#: validators below, so pydantic must not try to JSON-decode them first.
+CsvList = Annotated[List[str], NoDecode]
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
+
+#: Inference backends the engine can load (all from local files, never downloaded).
+BACKENDS = ("auto", "pt", "onnx", "openvino", "engine")
+#: Devices accepted by the OpenVINO backend.
+OPENVINO_DEVICES = ("cpu", "intel:gpu", "intel:npu", "auto")
 
 
 class Settings(BaseSettings):
@@ -55,13 +64,26 @@ class Settings(BaseSettings):
     # auto: serve web-ui/dist when built, else spawn the Vite dev server
     # off/0/false: never start or open the web UI
     web_ui: str = "auto"
-    cors_origins: List[str] = Field(default_factory=lambda: ["*"])
+    cors_origins: CsvList = Field(default_factory=lambda: ["*"])
     rate_limit_login_per_minute: int = 10
-    webhook_urls: List[str] = Field(default_factory=list)
+    webhook_urls: CsvList = Field(default_factory=list)
     webhook_timeout_s: float = 3.0
 
     # --- detection -----------------------------------------------------
     model_name: str = "yolov8n.pt"
+    # Which runtime to infer with. Everything is read from local files:
+    #   auto      TensorRT (.engine) on a CUDA GPU, else OpenVINO, else ONNX, else .pt
+    #   pt        PyTorch weights (CPU or CUDA)
+    #   onnx      ONNX Runtime (CPU or CUDA)
+    #   openvino  Intel OpenVINO (CPU / iGPU / NPU)
+    #   engine    TensorRT, NVIDIA GPU only
+    backend: str = "auto"
+    # Optional explicit artifact (directory for OpenVINO, .onnx/.engine/.pt file).
+    # Empty: derive it from model_name inside data/models.
+    backend_model: str = ""
+    openvino_device: str = "cpu"      # cpu | intel:gpu | intel:npu | auto
+    # Offline: no weight downloads, no pip auto-installs at runtime.
+    offline_mode: bool = True
     confidence: float = 0.4
     iou: float = 0.7
     imgsz: int = 640
@@ -83,6 +105,22 @@ class Settings(BaseSettings):
 
     # --- reports -------------------------------------------------------
     report_output_dir: str = str(BASE_DIR / "reports")
+
+    @field_validator("backend", mode="before")
+    @classmethod
+    def _check_backend(cls, v: Any) -> Any:
+        value = str(v or "auto").strip().lower().replace("tensorrt", "engine")
+        if value not in BACKENDS:
+            raise ValueError(f"backend must be one of: {', '.join(BACKENDS)}")
+        return value
+
+    @field_validator("openvino_device", mode="before")
+    @classmethod
+    def _check_openvino_device(cls, v: Any) -> Any:
+        value = str(v or "cpu").strip().lower()
+        if value not in OPENVINO_DEVICES:
+            raise ValueError(f"openvino_device must be one of: {', '.join(OPENVINO_DEVICES)}")
+        return value
 
     @field_validator("cors_origins", "webhook_urls", mode="before")
     @classmethod

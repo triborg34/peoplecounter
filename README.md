@@ -203,6 +203,10 @@ All variables use the `PCC_` prefix. The most important ones:
 | `PCC_DATABASE_URL` | `sqlite:///./data/people_counter.db` | SQLite or PostgreSQL |
 | `PCC_SECRET_KEY` | `dev-secret-change-me` | JWT signing key and credential encryption key |
 | `PCC_MODEL_NAME` | `yolov8n.pt` | Weights file, resolved into `data/models` on first use |
+| `PCC_BACKEND` | `auto` | `auto`, `pt`, `onnx`, `openvino` or `engine` (TensorRT) |
+| `PCC_BACKEND_MODEL` | - | Explicit artifact for the backend (OpenVINO dir, `.onnx`, `.engine`, `.pt`) |
+| `PCC_OPENVINO_DEVICE` | `cpu` | `cpu`, `intel:gpu`, `intel:npu` or `auto` |
+| `PCC_OFFLINE_MODE` | `true` | Never download weights or pip-install anything at runtime |
 | `PCC_CONFIDENCE` | `0.4` | Detection confidence |
 | `PCC_IOU` | `0.7` | NMS IoU threshold |
 | `PCC_IMGSZ` | `640` | Inference size |
@@ -216,6 +220,49 @@ All variables use the `PCC_` prefix. The most important ones:
 | `PCC_WEB_UI` | `auto` | `auto`, or `off` to disable the dev server and browser |
 | `PCC_CORS_ORIGINS` | `*` | Comma separated list of allowed origins |
 | `PCC_WEBHOOK_URLS` | - | Comma separated list of webhook targets |
+
+### Inference backends (offline)
+
+Folder picking is done in `app/engine/model_paths.py`; everything is read from
+`data/models`, so the engine starts on an isolated network.
+
+| `PCC_BACKEND` | Artifact | Runs on |
+| ------------- | -------- | ------- |
+| `pt` | `data/models/yolov8n.pt` | CPU or CUDA |
+| `onnx` | `data/models/yolov8n.onnx` | CPU or CUDA (`onnxruntime-gpu`) |
+| `openvino` | `data/models/yolov8n_openvino_model/` | Intel CPU / iGPU / NPU |
+| `engine` | `data/models/yolov8n.engine` | NVIDIA GPU (TensorRT) |
+| `auto` | first one that exists | TensorRT on a CUDA host, else OpenVINO, else ONNX, else `.pt` |
+
+Export the artifacts once (the script is offline-safe and skips TensorRT when
+no GPU is visible):
+
+```bash
+python tools/export_model.py --formats openvino,onnx     # CPU friendly
+python tools/export_model.py --formats engine --device 0 # NVIDIA GPU
+python tools/export_model.py --dry-run                   # only show the plan
+```
+
+Then pick one in `.env` (the export script prints the exact lines):
+
+```env
+PCC_BACKEND=openvino
+PCC_BACKEND_MODEL=            # empty = derived from PCC_MODEL_NAME
+```
+
+Install only the runtime you need:
+
+```bash
+pip install onnxruntime        # or onnxruntime-gpu
+pip install openvino
+pip install tensorrt onnx onnxsim
+```
+
+`GET /health` reports the backend that was actually loaded
+(`detector_backend`, `detector_device`, `detector_model`, `offline_mode`), and
+the Settings page shows the same values. A requested backend whose artifact is
+missing falls back to `.pt` (or stays disabled) with an explicit error instead
+of a traceback.
 
 ### Switching to PostgreSQL
 
